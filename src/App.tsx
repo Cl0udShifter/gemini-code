@@ -66,6 +66,10 @@ export function App() {
 
       if (e.key === "Escape") {
         if (ctrl.paletteOpen) return; // native <dialog> closes itself
+        if (ctrl.contextPopoverOpen) {
+          ctrl.setContextPopoverOpen(false);
+          return;
+        }
         if (ctrl.activeView !== "session") {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
@@ -149,6 +153,11 @@ export function App() {
     null;
 
   const lowestQuotaBucket = findLowestQuotaBucket(ctrl.usageOverview);
+  const showContextAlert = Boolean(
+    ctrl.contextStatus &&
+      ctrl.contextStatus.shouldCompact &&
+      ctrl.dismissedAlertLevel !== ctrl.contextStatus.level
+  );
 
   const openView = (view: typeof ctrl.activeView) => {
     ctrl.setActiveView(view);
@@ -284,6 +293,15 @@ export function App() {
                 disabled={!ctrl.activeWorkspace || ctrl.startingSession}
                 hasPendingPermission={Boolean(ctrl.pendingPermission)}
                 draftInsert={ctrl.composerInsert}
+                contextStatus={ctrl.contextStatus}
+                showContextAlert={showContextAlert}
+                compacting={ctrl.compacting}
+                onCompactNow={() => void ctrl.handleCompactSession()}
+                onDismissContextAlert={() => {
+                  if (ctrl.contextStatus) {
+                    ctrl.setDismissedAlertLevel(ctrl.contextStatus.level);
+                  }
+                }}
                 onSend={ctrl.handleSendPrompt}
                 onCancel={() => void ctrl.handleCancelTurn()}
               />
@@ -298,6 +316,9 @@ export function App() {
         preferredModel={ctrl.preferredModel}
         lowestQuotaBucket={lowestQuotaBucket}
         usageOpen={ctrl.activeView === "usage"}
+        contextStatus={ctrl.contextStatus}
+        contextPopoverOpen={ctrl.contextPopoverOpen}
+        compacting={ctrl.compacting}
         stderrCount={ctrl.stderrLines.length}
         unreadStderrWarnings={ctrl.unreadStderrWarnings}
         stderrOpen={ctrl.stderrOpen}
@@ -306,6 +327,8 @@ export function App() {
         onUpdateModel={(model) => void ctrl.handleUpdateOptions({ model })}
         onUpdateEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
         onToggleUsage={() => openView(ctrl.activeView === "usage" ? "session" : "usage")}
+        onToggleContextPopover={ctrl.setContextPopoverOpen}
+        onCompactSession={(instructions) => void ctrl.handleCompactSession(instructions)}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
         onOpenSettings={() =>
           openView(ctrl.activeView === "settings" ? "session" : "settings")
@@ -328,6 +351,14 @@ export function App() {
               !activeSessionSummary.pinned
             );
           }
+        }}
+        onOpenContext={() => {
+          ctrl.setActiveView("session");
+          ctrl.setContextPopoverOpen(true);
+        }}
+        onCompactSession={() => {
+          ctrl.setActiveView("session");
+          void ctrl.handleCompactSession();
         }}
         onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
         onSelectModel={(model) => void ctrl.handleUpdateOptions({ model })}

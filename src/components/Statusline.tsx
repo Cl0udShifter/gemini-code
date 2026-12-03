@@ -1,13 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   EFFORT_LEVELS,
   formatNumber,
   type EffortLevel,
   type ModelOption,
   type QuotaBucket,
+  type SessionContextStatus,
   type SessionState,
   type UpdateStatus,
 } from "../lib/ipc";
+
+function contextColor(level: SessionContextStatus["level"]): string {
+  if (level === "critical") return "var(--status-danger)";
+  if (level === "warning") return "var(--accent-amber)";
+  return "var(--status-success)";
+}
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
 
 interface StatuslineProps {
   session: SessionState | null;
@@ -15,6 +28,9 @@ interface StatuslineProps {
   preferredModel: string | null;
   lowestQuotaBucket: QuotaBucket | null;
   usageOpen: boolean;
+  contextStatus: SessionContextStatus | null;
+  contextPopoverOpen: boolean;
+  compacting: boolean;
   stderrCount: number;
   unreadStderrWarnings: number;
   stderrOpen: boolean;
@@ -23,6 +39,8 @@ interface StatuslineProps {
   onUpdateModel: (modelId: string) => void;
   onUpdateEffort: (effort: EffortLevel) => void;
   onToggleUsage: () => void;
+  onToggleContextPopover: (open: boolean) => void;
+  onCompactSession: (instructions?: string) => void;
   onToggleStderr: () => void;
   onOpenSettings: () => void;
 }
@@ -33,6 +51,9 @@ export function Statusline({
   preferredModel,
   lowestQuotaBucket,
   usageOpen,
+  contextStatus,
+  contextPopoverOpen,
+  compacting,
   stderrCount,
   unreadStderrWarnings,
   stderrOpen,
@@ -41,11 +62,15 @@ export function Statusline({
   onUpdateModel,
   onUpdateEffort,
   onToggleUsage,
+  onToggleContextPopover,
+  onCompactSession,
   onToggleStderr,
   onOpenSettings,
 }: StatuslineProps) {
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
+  const [compactInstructions, setCompactInstructions] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
+  const contextPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!modelPopoverOpen) return;
@@ -64,6 +89,27 @@ export function Statusline({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [modelPopoverOpen]);
+
+  useEffect(() => {
+    if (!contextPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        contextPopoverRef.current &&
+        !contextPopoverRef.current.contains(e.target as Node)
+      ) {
+        onToggleContextPopover(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onToggleContextPopover(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextPopoverOpen, onToggleContextPopover]);
 
   const effectiveModelId = session?.model ?? preferredModel ?? models[0]?.id ?? null;
   const activeModelObj = models.find((m) => m.id === effectiveModelId);
@@ -213,8 +259,170 @@ export function Statusline({
         </div>
       </div>
 
-      {/* Right: Low-Quota Alert + Clickable Token Telemetry + Stderr + Update */}
+      {/* Right: Context Window + Low-Quota Alert + Clickable Token Telemetry + Stderr + Update */}
       <div className="flex items-center gap-3.5 shrink-0">
+        {session && contextStatus ? (
+          <div className="relative" ref={contextPopoverRef}>
+            {(() => {
+              const pct = Math.min(100, Math.max(0, Math.round(contextStatus.fillRatio * 100)));
+              const barColor = contextColor(contextStatus.level);
+              const isBusy = session.status === "running" || compacting;
+
+              const handleSubmitCompact = (e: FormEvent) => {
+                e.preventDefault();
+                if (isBusy) return;
+                onCompactSession(compactInstructions);
+                setCompactInstructions("");
+              };
+
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onToggleContextPopover(!contextPopoverOpen)}
+                    className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[2px] text-[11.5px] cursor-pointer outline-none focus-visible:outline-1 focus-visible:outline-[#E59A63]"
+                    style={{
+                      backgroundColor: contextPopoverOpen
+                        ? "var(--bg-input)"
+                        : "transparent",
+                      border: "1px solid transparent",
+                      color:
+                        contextStatus.level === "normal"
+                          ? "var(--fg-muted)"
+                          : barColor,
+                      fontFamily: "var(--font-tui)",
+                    }}
+                    aria-expanded={contextPopoverOpen}
+                    aria-label="Abrir detalhes da janela de contexto"
+                    title={`Contexto: ${formatNumber(contextStatus.usedTokens)} / ${formatNumber(contextStatus.maxTokens)} tokens (${pct}%)`}
+                  >
+                    <span>ctx {pct}%</span>
+                    <span
+                      className="inline-block w-[44px] h-[5px] rounded-[1px] overflow-hidden"
+                      style={{ backgroundColor: "var(--bg-input)" }}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="block h-full"
+                        style={{
+                          width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
+                          backgroundColor: barColor,
+                        }}
+                      />
+                    </span>
+                  </button>
+
+                  {contextPopoverOpen ? (
+                    <div
+                      className="tui-reveal absolute bottom-[34px] right-0 z-40 w-[320px] rounded-[4px] p-3 space-y-3"
+                      style={{
+                        backgroundColor: "var(--bg-composer-bar)",
+                        border: "1px solid var(--border-strong)",
+                        boxShadow: "0 12px 32px rgba(0, 0, 0, 0.52)",
+                      }}
+                      role="dialog"
+                      aria-label="Janela de contexto da sessao"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-[11px] font-semibold tracking-[0.04em]"
+                          style={{ color: "var(--fg-muted)" }}
+                        >
+                          CONTEXT WINDOW
+                        </span>
+                        <span
+                          className="text-[11px] font-semibold"
+                          style={{ color: barColor }}
+                        >
+                          [{contextStatus.level.toUpperCase()}] {pct}%
+                        </span>
+                      </div>
+
+                      <div
+                        role="progressbar"
+                        aria-label="Preenchimento da janela de contexto"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="w-full h-[6px] rounded-[2px] overflow-hidden"
+                        style={{ backgroundColor: "var(--bg-input)" }}
+                      >
+                        <div
+                          className="h-full"
+                          style={{ width: `${pct}%`, backgroundColor: barColor }}
+                        />
+                      </div>
+
+                      <div
+                        className="grid grid-cols-2 gap-2 p-2 rounded-[2px] text-[11.5px]"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          border: "1px solid var(--border-subtle)",
+                        }}
+                      >
+                        <div>
+                          <div style={{ color: "var(--fg-subtle)" }}>USADO</div>
+                          <div style={{ color: "var(--fg-primary)" }}>
+                            {formatNumber(contextStatus.usedTokens)}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ color: "var(--fg-subtle)" }}>
+                            LIMITE{contextStatus.estimatedLimit ? " (~est.)" : ""}
+                          </div>
+                          <div style={{ color: "var(--fg-primary)" }}>
+                            {formatCompactTokens(contextStatus.maxTokens)} (
+                            {formatNumber(contextStatus.maxTokens)})
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ color: "var(--fg-subtle)" }}>RESTANTE</div>
+                          <div style={{ color: "var(--fg-secondary)" }}>
+                            {formatNumber(contextStatus.remainingTokens)}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ color: "var(--fg-subtle)" }}>COMPACTACOES</div>
+                          <div style={{ color: "var(--fg-secondary)" }}>
+                            {contextStatus.compactionCount}
+                          </div>
+                        </div>
+                      </div>
+
+                      <form onSubmit={handleSubmitCompact} className="space-y-2">
+                        <input
+                          type="text"
+                          value={compactInstructions}
+                          onChange={(e) => setCompactInstructions(e.target.value)}
+                          placeholder="Instrucoes para /compact (opcional)..."
+                          aria-label="Instrucoes opcionais para compactacao"
+                          disabled={isBusy}
+                          className="tui-field w-full h-[28px] px-2 text-[12px]"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[11px]"
+                            style={{ color: "var(--fg-subtle)" }}
+                          >
+                            /compact
+                          </span>
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="tui-btn tui-btn-primary !h-[26px] !text-[12px]"
+                          >
+                            {compacting ? "Compactando..." : "Compactar (/compact)"}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
+          </div>
+        ) : null}
+
         {lowestQuotaBucket && lowestQuotaBucket.remainingFraction <= 0.2 ? (
           <button
             type="button"

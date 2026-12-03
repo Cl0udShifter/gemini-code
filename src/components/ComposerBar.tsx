@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { SessionState } from "../lib/ipc";
+import {
+  formatNumber,
+  type SessionContextStatus,
+  type SessionState,
+} from "../lib/ipc";
 import type { ComposerDraftInsert } from "../state/useAppController";
 import { isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
 
@@ -8,11 +12,17 @@ interface ComposerBarProps {
   disabled: boolean;
   hasPendingPermission: boolean;
   draftInsert: ComposerDraftInsert | null;
+  contextStatus: SessionContextStatus | null;
+  showContextAlert: boolean;
+  compacting: boolean;
+  onCompactNow: () => void;
+  onDismissContextAlert: () => void;
   onSend: (text: string, attachments: string[]) => Promise<void>;
   onCancel: () => void;
 }
 
 const SLASH_COMMANDS = [
+  { cmd: "/context", desc: "Inspecionar preenchimento da janela de contexto" },
   { cmd: "/compact", desc: "Compactar historico da conversa no agy" },
   { cmd: "/clear", desc: "Limpar contexto local da sessao" },
   { cmd: "/plan", desc: "Pedir um plano detalhado antes de editar arquivos" },
@@ -25,6 +35,11 @@ export function ComposerBar({
   disabled,
   hasPendingPermission,
   draftInsert,
+  contextStatus,
+  showContextAlert,
+  compacting,
+  onCompactNow,
+  onDismissContextAlert,
   onSend,
   onCancel,
 }: ComposerBarProps) {
@@ -98,6 +113,68 @@ export function ComposerBar({
       }}
     >
       <div className="mx-auto max-w-[960px] relative">
+        {/* Context Compaction Alert Strip (>= 75% warning / >= 90% critical) */}
+        {showContextAlert && contextStatus ? (
+          <div
+            className="tui-reveal mb-2 px-3 py-2 rounded-[3px] flex flex-wrap items-center justify-between gap-2 text-[12px]"
+            style={{
+              backgroundColor:
+                contextStatus.level === "critical"
+                  ? "#261A1A"
+                  : "var(--accent-amber-tint)",
+              border: `1px solid ${
+                contextStatus.level === "critical"
+                  ? "#5C2E2E"
+                  : "var(--border-default)"
+              }`,
+              borderLeft: `3px solid ${
+                contextStatus.level === "critical"
+                  ? "var(--status-danger)"
+                  : "var(--accent-amber)"
+              }`,
+            }}
+            role="status"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="text-[11px] font-semibold shrink-0"
+                style={{
+                  color:
+                    contextStatus.level === "critical"
+                      ? "var(--status-danger)"
+                      : "var(--accent-amber)",
+                }}
+              >
+                {contextStatus.level === "critical" ? "[CTX CRITICO]" : "[CTX ALTO]"}
+              </span>
+              <span className="truncate" style={{ color: "var(--fg-primary)" }}>
+                Contexto em {Math.round(contextStatus.fillRatio * 100)}% (
+                {formatNumber(contextStatus.usedTokens)} /{" "}
+                {formatNumber(contextStatus.maxTokens)}). Compacte antes do limite.
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={isRunning || compacting}
+                onClick={onCompactNow}
+                className="tui-btn tui-btn-primary !h-[24px] !px-2.5 !text-[11.5px]"
+              >
+                {compacting ? "Compactando..." : "Compactar agora"}
+              </button>
+              <button
+                type="button"
+                onClick={onDismissContextAlert}
+                className="tui-btn tui-btn-ghost !h-[24px] !px-1.5 !text-[11px]"
+                aria-label="Dispensar alerta de contexto"
+              >
+                [x]
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Slash Command Autocomplete Popover */}
         {filteredSlash.length > 0 ? (
           <div

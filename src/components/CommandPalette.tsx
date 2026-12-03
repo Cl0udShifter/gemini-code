@@ -30,6 +30,8 @@ interface CommandPaletteProps {
   onNewSession: () => void;
   onSelectSession: (summary: SessionSummary) => void;
   onPinActiveSession: () => void;
+  onOpenContext: () => void;
+  onCompactSession: () => void;
   onSelectWorkspace: (workspace: Workspace) => void;
   onSelectModel: (modelId: string) => void;
   onSelectEffort: (effort: EffortLevel) => void;
@@ -49,6 +51,8 @@ export function CommandPalette({
   onNewSession,
   onSelectSession,
   onPinActiveSession,
+  onOpenContext,
+  onCompactSession,
   onSelectWorkspace,
   onSelectModel,
   onSelectEffort,
@@ -81,6 +85,18 @@ export function CommandPalette({
                 : "Fixar sessao ativa",
               detail: activeSessionSummary.title,
               run: onPinActiveSession,
+            },
+            {
+              id: "action-context",
+              group: "Acoes",
+              label: "Ver janela de contexto (/context)",
+              run: onOpenContext,
+            },
+            {
+              id: "action-compact",
+              group: "Acoes",
+              label: "Compactar sessao ativa (/compact)",
+              run: onCompactSession,
             },
           ]
         : []),
@@ -187,7 +203,9 @@ export function CommandPalette({
   }, [
     activeSessionSummary,
     models,
+    onCompactSession,
     onNewSession,
+    onOpenContext,
     onPinActiveSession,
     onSelectEffort,
     onSelectMode,

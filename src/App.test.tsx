@@ -398,4 +398,115 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     });
     expect(container.textContent).not.toContain("Alteracao salva no agy.");
   });
+
+  it("renders context indicator in Statusline, opens Context Popover on click and via /context", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const ctxTrigger = container.querySelector(
+      'button[aria-label="Abrir detalhes da janela de contexto"]'
+    ) as HTMLButtonElement | null;
+    expect(ctxTrigger).toBeTruthy();
+    expect(ctxTrigger?.textContent).toContain("ctx");
+
+    await act(async () => {
+      ctxTrigger?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.textContent).toContain("CONTEXT WINDOW");
+    expect(container.textContent).toContain("Compactar (/compact)");
+
+    // Pressing Escape closes the popover
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).not.toContain("CONTEXT WINDOW");
+
+    // Typing /context and submitting opens the popover again
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
+    expect(textarea).toBeTruthy();
+
+    await act(async () => {
+      if (textarea) {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          "value"
+        )?.set;
+        setter?.call(textarea, "/context");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+
+    const sendBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Send")
+    ) as HTMLButtonElement | undefined;
+    expect(sendBtn).toBeTruthy();
+
+    await act(async () => {
+      sendBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(container.textContent).toContain("CONTEXT WINDOW");
+  });
+
+  it("shows compaction alert strip on warning context, supports dismiss and 1-click Compactar agora", async () => {
+    window.history.replaceState(null, "", "/?preview=context-warning");
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 140));
+    });
+
+    expect(container.textContent).toContain("[CTX ALTO]");
+    expect(container.textContent).toContain("82%");
+    expect(container.textContent).toContain("Compactar agora");
+
+    // Clicking Compactar agora triggers /compact and appends entry
+    const compactBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Compactar agora")
+    ) as HTMLButtonElement | undefined;
+    expect(compactBtn).toBeTruthy();
+
+    await act(async () => {
+      compactBtn?.click();
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    expect(container.textContent).toContain("/compact");
+
+    // Reload warning preview to verify dismiss button [x]
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    window.history.replaceState(null, "", "/?preview=context-warning");
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 140));
+    });
+
+    expect(container.textContent).toContain("[CTX ALTO]");
+    const dismissBtn = container.querySelector(
+      'button[aria-label="Dispensar alerta de contexto"]'
+    ) as HTMLButtonElement | null;
+    expect(dismissBtn).toBeTruthy();
+
+    await act(async () => {
+      dismissBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.textContent).not.toContain("[CTX ALTO]");
+  });
 });

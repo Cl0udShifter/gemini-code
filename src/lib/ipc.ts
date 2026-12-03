@@ -617,6 +617,36 @@ export async function getSessionContext(
   sessionId: string
 ): Promise<SessionContextStatus> {
   if (!isTauriRuntime()) {
+    const scenario =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("preview")
+        : null;
+    if (scenario === "context-warning") {
+      return {
+        sessionId,
+        usedTokens: 820_000,
+        maxTokens: 1_000_000,
+        remainingTokens: 180_000,
+        fillRatio: 0.82,
+        level: "warning",
+        shouldCompact: true,
+        estimatedLimit: true,
+        compactionCount: 1,
+      };
+    }
+    if (scenario === "context-critical") {
+      return {
+        sessionId,
+        usedTokens: 188_000,
+        maxTokens: 200_000,
+        remainingTokens: 12_000,
+        fillRatio: 0.94,
+        level: "critical",
+        shouldCompact: true,
+        estimatedLimit: false,
+        compactionCount: 2,
+      };
+    }
     return {
       sessionId,
       usedTokens: 5432,

@@ -4,9 +4,11 @@ import {
   cancelTurn,
   checkAgyHealth,
   closeSession,
+  compactSession,
   deleteSession,
   EXECUTION_MODES,
   getModelUsageOverview,
+  getSessionContext,
   getUiPreference,
   listModels,
   listSessions,
@@ -22,12 +24,14 @@ import {
   subscribeCoreEvents,
   updateSessionOptions,
   type AgyHealthStatus,
+  type ContextAlertLevel,
   type EffortLevel,
   type ErrorPayload,
   type ExecutionMode,
   type ModelOption,
   type ModelUsageOverview,
   type PermissionDecision,
+  type SessionContextStatus,
   type SessionState,
   type SessionSummary,
   type StderrLineEvent,
@@ -108,6 +112,12 @@ export function useAppController() {
   const [usageOverview, setUsageOverview] = useState<ModelUsageOverview | null>(null);
   const [loadingUsage, setLoadingUsage] = useState(false);
 
+  const [contextStatus, setContextStatus] = useState<SessionContextStatus | null>(null);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [dismissedAlertLevel, setDismissedAlertLevel] =
+    useState<ContextAlertLevel | null>(null);
+
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [stderrOpen, setStderrOpen] = useState(false);
   const [activeView, setActiveView] = useState<MainView>("session");
@@ -144,6 +154,16 @@ export function useAppController() {
     activeConversationIdRef.current = session?.conversationId ?? null;
     if (session) {
       sessionCacheRef.current.set(session.conversationId, session);
+      void getSessionContext(session.sessionId)
+        .then((ctx) => {
+          if (activeSessionIdRef.current === ctx.sessionId) {
+            setContextStatus(ctx);
+          }
+        })
+        .catch(() => undefined);
+    } else {
+      setContextStatus(null);
+      setDismissedAlertLevel(null);
     }
   }, [session]);
 
@@ -568,6 +588,21 @@ export function useAppController() {
           void checkAgyHealth().then(setHealth);
         }
       },
+      onContextUpdate: (ctx) => {
+        if (!active) return;
+        if (
+          activeSessionIdRef.current &&
+          ctx.sessionId !== activeSessionIdRef.current
+        ) {
+          return;
+        }
+        setContextStatus(ctx);
+        if (ctx.level === "normal") {
+          setDismissedAlertLevel(null);
+        } else if (ctx.level === "critical") {
+          setDismissedAlertLevel((prev) => (prev === "warning" ? null : prev));
+        }
+      },
     }).then((unlisten) => {
       if (active) {
         cleanup = unlisten;
@@ -868,10 +903,59 @@ export function useAppController() {
     ]
   );
 
+  const handleCompactSession = useCallback(
+    async (instructions?: string) => {
+      if (!session || compacting) return;
+      const trimmed = instructions?.trim();
+      setCompacting(true);
+      setContextPopoverOpen(false);
+      setDismissedAlertLevel(null);
+      setGlobalError(null);
+      setEntries((prev) =>
+        appendUserEntry(
+          prev,
+          trimmed ? `/compact ${trimmed}` : "/compact",
+          []
+        )
+      );
+      try {
+        await compactSession({
+          sessionId: session.sessionId,
+          instructions: trimmed || undefined,
+        });
+      } catch (err) {
+        const normalized = normalizeUnknownError(err);
+        setEntries((prev) => applySessionError(prev, normalized));
+      } finally {
+        setCompacting(false);
+      }
+    },
+    [compacting, session]
+  );
+
   const handleSendPrompt = useCallback(
     async (text: string, attachments: string[] = []) => {
       const trimmed = text.trim();
       if (!trimmed && attachments.length === 0) return;
+
+      if (trimmed === "/context" && attachments.length === 0) {
+        setContextPopoverOpen(true);
+        if (session) {
+          void getSessionContext(session.sessionId)
+            .then(setContextStatus)
+            .catch(() => undefined);
+        }
+        return;
+      }
+
+      if (
+        (trimmed === "/compact" || trimmed.startsWith("/compact ")) &&
+        attachments.length === 0
+      ) {
+        const extra = trimmed.slice("/compact".length).trim();
+        await handleCompactSession(extra || undefined);
+        return;
+      }
 
       let targetSession = session;
       if (!targetSession && pendingStartRef.current) {
@@ -899,7 +983,7 @@ export function useAppController() {
         setEntries((prev) => applySessionError(prev, normalized));
       }
     },
-    [activeWorkspace, models, openSessionForWorkspace, session]
+    [activeWorkspace, handleCompactSession, models, openSessionForWorkspace, session]
   );
 
   const handleCancelTurn = useCallback(async () => {
@@ -1030,6 +1114,10 @@ export function useAppController() {
     installingUpdate,
     usageOverview,
     loadingUsage,
+    contextStatus,
+    contextPopoverOpen,
+    compacting,
+    dismissedAlertLevel,
     sidebarOpen,
     stderrOpen,
     activeView,
@@ -1043,6 +1131,8 @@ export function useAppController() {
     setActiveView,
     setSettingsOpen,
     setPaletteOpen,
+    setContextPopoverOpen,
+    setDismissedAlertLevel,
     setGlobalError,
     toggleSidebar,
     recheckHealth: () => bootstrap(binaryOverride || null, true),
@@ -1057,6 +1147,7 @@ export function useAppController() {
     handleRenameSession,
     handleDeleteSession,
     handleRestartSession,
+    handleCompactSession,
     handleSendPrompt,
     handleCancelTurn,
     handleRespondPermission,
