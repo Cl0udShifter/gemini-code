@@ -340,11 +340,20 @@ export function TranscriptView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [manualWsPath, setManualWsPath] = useState("");
 
+  const lastEntry = entries[entries.length - 1];
+  const lastTextLen =
+    lastEntry && (lastEntry.kind === "assistant" || lastEntry.kind === "thinking")
+      ? lastEntry.text.length
+      : 0;
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [entries.length]);
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140 || entries.length <= 2) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [entries.length, lastTextLen]);
 
   const badge = statusBadge(session?.status);
   const sessionTitle =

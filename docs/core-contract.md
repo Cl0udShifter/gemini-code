@@ -192,6 +192,8 @@ export interface ErrorPayload {
 | `respond_permission` | `{ sessionId: string, requestId: string, decision: PermissionDecision }` | `void` | Send explicit user Allow/Deny decision to `agy acp` |
 | `update_session_options` | `{ sessionId: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Update active model, effort, or execution mode |
 | `list_models` | `void` | `ModelOption[]` | Query available models via hidden `agy models` |
+| `rename_session` | `{ conversationId: string, title: string }` | `SessionSummary` | Persist a custom session title in SQLite |
+| `delete_session` | `{ conversationId: string }` | `void` | Detach active session and delete/hide from SQLite session list |
 
 ### Phase 2 (v0.2)
 
@@ -220,6 +222,7 @@ Stored at `%APPDATA%\com.cl0udshifter.gemini-code\app.db`:
 - `workspaces(id, path, label, last_opened_at)`
 - `session_metadata(conversation_id, workspace_id, custom_title, pinned, total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens, updated_at)`
 - `ui_preferences(key, value_json)`
+- `deleted_sessions(conversation_id, deleted_at)`
 
 ## 8. In-App Updater Contract
 

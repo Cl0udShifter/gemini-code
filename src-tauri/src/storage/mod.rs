@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS ui_preferences (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS deleted_sessions (
+    conversation_id TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL
+);
 "#;
 
 impl AppStore {
@@ -308,6 +313,100 @@ impl AppStore {
 
         Ok(results)
     }
+
+    pub fn rename_session(
+        &self,
+        conversation_id: &str,
+        new_title: &str,
+    ) -> Result<SessionSummary, AppError> {
+        let conv_id = conversation_id.trim();
+        let title = new_title.trim();
+        if conv_id.is_empty() || title.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Conversation id and session title cannot be empty",
+            ));
+        }
+
+        let now = now_unix_ms();
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO session_metadata (
+                conversation_id, workspace_id, custom_title, pinned,
+                total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens,
+                updated_at
+             ) VALUES (?1, NULL, ?2, 0, 0, 0, 0, 0, ?3)
+             ON CONFLICT(conversation_id) DO UPDATE SET
+                custom_title = excluded.custom_title,
+                updated_at = excluded.updated_at",
+            params![conv_id, title, now],
+        )?;
+
+        let summary = conn.query_row(
+            "SELECT conversation_id, workspace_id, custom_title, pinned,
+                    total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens,
+                    updated_at
+             FROM session_metadata
+             WHERE conversation_id = ?1",
+            params![conv_id],
+            |row| {
+                let input = row.get::<_, i64>(4)?.max(0) as u64;
+                let output = row.get::<_, i64>(5)?.max(0) as u64;
+                let thinking = row.get::<_, i64>(6)?.max(0) as u64;
+                let cache_read = row.get::<_, i64>(7)?.max(0) as u64;
+                let id: String = row.get(0)?;
+                let custom: Option<String> = row.get(2)?;
+                Ok(SessionSummary {
+                    title: custom.unwrap_or_else(|| id.clone()),
+                    conversation_id: id,
+                    workspace_id: row.get(1)?,
+                    pinned: row.get::<_, i64>(3)? != 0,
+                    updated_at: row.get(8)?,
+                    usage: TokenUsage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        thinking_tokens: thinking,
+                        cache_read_tokens: cache_read,
+                        total_tokens: input.saturating_add(output).saturating_add(thinking),
+                    },
+                })
+            },
+        )?;
+        Ok(summary)
+    }
+
+    pub fn delete_session(&self, conversation_id: &str) -> Result<(), AppError> {
+        let conv_id = conversation_id.trim();
+        if conv_id.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Conversation id cannot be empty",
+            ));
+        }
+
+        let now = now_unix_ms();
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "DELETE FROM session_metadata WHERE conversation_id = ?1",
+            params![conv_id],
+        )?;
+        conn.execute(
+            "INSERT INTO deleted_sessions (conversation_id, deleted_at) VALUES (?1, ?2)
+             ON CONFLICT(conversation_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+            params![conv_id, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_deleted_session_ids(&self) -> Result<std::collections::HashSet<String>, AppError> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare("SELECT conversation_id FROM deleted_sessions")?;
+        let mut ids = std::collections::HashSet::new();
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            ids.insert(row?);
+        }
+        Ok(ids)
+    }
 }
 
 fn normalize_path(path: &Path) -> String {
@@ -414,5 +513,26 @@ mod tests {
         assert_eq!(all[0].workspace_id, None);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn renames_and_deletes_sessions_with_validation() {
+        let store = AppStore::open_in_memory().unwrap();
+        let err = store.rename_session("conv-1", "   ").unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::InvalidInput);
+
+        let renamed = store
+            .rename_session("conv-1", "Minha sessao renomeada")
+            .unwrap();
+        assert_eq!(renamed.conversation_id, "conv-1");
+        assert_eq!(renamed.title, "Minha sessao renomeada");
+
+        let list = store.list_session_metadata(None).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "Minha sessao renomeada");
+
+        store.delete_session("conv-1").unwrap();
+        assert!(store.list_session_metadata(None).unwrap().is_empty());
+        assert!(store.list_deleted_session_ids().unwrap().contains("conv-1"));
     }
 }

@@ -77,9 +77,13 @@ pub async fn list_sessions(
         .collect();
 
     if workspace_id.is_none() {
+        let deleted = store.list_deleted_session_ids()?;
         let override_path = store.get_agy_binary_override()?;
         if let Ok(cli_rows) = agy::list_conversations(override_path.as_deref()).await {
             for (conv_id, title) in cli_rows {
+                if deleted.contains(&conv_id) {
+                    continue;
+                }
                 merged.entry(conv_id.clone()).or_insert(SessionSummary {
                     conversation_id: conv_id,
                     workspace_id: None,
@@ -186,4 +190,23 @@ pub async fn list_models(
 ) -> Result<Vec<ModelOption>, AppError> {
     let override_path = store.get_agy_binary_override()?;
     agy::list_models(override_path.as_deref()).await
+}
+
+#[tauri::command]
+pub fn rename_session(
+    store: State<'_, Arc<AppStore>>,
+    conversation_id: String,
+    title: String,
+) -> Result<SessionSummary, AppError> {
+    store.rename_session(&conversation_id, &title)
+}
+
+#[tauri::command]
+pub async fn delete_session(
+    store: State<'_, Arc<AppStore>>,
+    manager: State<'_, Arc<SessionManager>>,
+    conversation_id: String,
+) -> Result<(), AppError> {
+    manager.close_by_conversation_id(&conversation_id).await;
+    store.delete_session(&conversation_id)
 }

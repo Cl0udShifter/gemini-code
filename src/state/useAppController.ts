@@ -4,6 +4,7 @@ import {
   cancelTurn,
   checkAgyHealth,
   closeSession,
+  deleteSession,
   EXECUTION_MODES,
   getUiPreference,
   listModels,
@@ -11,6 +12,7 @@ import {
   listWorkspaces,
   PREF_KEYS,
   removeWorkspace,
+  renameSession,
   respondPermission,
   sendPrompt,
   setUiPreference,
@@ -90,13 +92,29 @@ export function useAppController() {
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const activeSessionIdRef = useRef<string | null>(null);
+  const activeConversationIdRef = useRef<string | null>(null);
   const activeWorkspaceIdRef = useRef<string | null>(null);
   const stderrOpenRef = useRef<boolean>(false);
   const bootStartedRef = useRef<boolean>(false);
+  const warmWorkspacesRef = useRef<Set<string>>(new Set());
+  const sessionCacheRef = useRef<Map<string, SessionState>>(new Map());
+  const transcriptCacheRef = useRef<Map<string, TranscriptEntry[]>>(new Map());
+  const entriesRef = useRef<TranscriptEntry[]>([]);
 
   useEffect(() => {
     activeSessionIdRef.current = session?.sessionId ?? null;
+    activeConversationIdRef.current = session?.conversationId ?? null;
+    if (session) {
+      sessionCacheRef.current.set(session.conversationId, session);
+    }
   }, [session]);
+
+  useEffect(() => {
+    entriesRef.current = entries;
+    if (activeConversationIdRef.current) {
+      transcriptCacheRef.current.set(activeConversationIdRef.current, entries);
+    }
+  }, [entries]);
 
   useEffect(() => {
     activeWorkspaceIdRef.current = activeWorkspaceId;
@@ -137,28 +155,63 @@ export function useAppController() {
         model?: string;
         effort?: EffortLevel;
         mode?: ExecutionMode;
+        forceRestart?: boolean;
       }
     ) => {
-      setStartingSession(true);
+      const normalizedWs = workspacePath.trim().toLowerCase();
+      const targetConvId = opts?.conversationId?.trim() || undefined;
+
+      // Save current transcript before switching away
+      if (activeConversationIdRef.current) {
+        transcriptCacheRef.current.set(
+          activeConversationIdRef.current,
+          entriesRef.current
+        );
+      }
+
       setGlobalError(null);
+
+      // Instant 0ms switch when the target conversation is already live in this workspace
+      if (targetConvId && !opts?.forceRestart) {
+        const cachedSession = sessionCacheRef.current.get(targetConvId);
+        if (
+          cachedSession &&
+          cachedSession.workspacePath.trim().toLowerCase() === normalizedWs
+        ) {
+          setEntries(transcriptCacheRef.current.get(targetConvId) ?? []);
+          setSession(cachedSession);
+          activeSessionIdRef.current = cachedSession.sessionId;
+          activeConversationIdRef.current = cachedSession.conversationId;
+          return;
+        }
+      }
+
+      const isWarm = warmWorkspacesRef.current.has(normalizedWs);
+      if (!isWarm) {
+        setStartingSession(true);
+      }
+      setEntries(targetConvId ? (transcriptCacheRef.current.get(targetConvId) ?? []) : []);
+
       try {
-        if (activeSessionIdRef.current) {
+        if (opts?.forceRestart && activeSessionIdRef.current) {
           try {
             await closeSession(activeSessionIdRef.current);
           } catch {
-            // Previous subprocess may already have exited cleanly
+            // Previous logical session may already have exited
           }
         }
-        setEntries([]);
         const started = await startSession({
           workspacePath,
-          conversationId: opts?.conversationId,
+          conversationId: targetConvId,
           model: opts?.model,
           effort: opts?.effort,
           mode: opts?.mode,
         });
+        warmWorkspacesRef.current.add(normalizedWs);
+        sessionCacheRef.current.set(started.conversationId, started);
         setSession(started);
         activeSessionIdRef.current = started.sessionId;
+        activeConversationIdRef.current = started.conversationId;
       } catch (err) {
         const normalized = normalizeUnknownError(err);
         setGlobalError(normalized);
@@ -514,6 +567,7 @@ export function useAppController() {
       model: session?.model ?? models[0]?.id,
       effort: session?.effort,
       mode: session?.mode,
+      forceRestart: true,
     });
   }, [
     activeWorkspace,
@@ -524,6 +578,64 @@ export function useAppController() {
     session?.mode,
     session?.model,
   ]);
+
+  const handleRenameSession = useCallback(
+    async (conversationId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      setGlobalError(null);
+      try {
+        const updated = await renameSession(conversationId, trimmed);
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.conversationId === conversationId ? { ...s, title: updated.title } : s
+          )
+        );
+      } catch (err) {
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    []
+  );
+
+  const handleDeleteSession = useCallback(
+    async (conversationId: string) => {
+      setGlobalError(null);
+      try {
+        await deleteSession(conversationId);
+        sessionCacheRef.current.delete(conversationId);
+        transcriptCacheRef.current.delete(conversationId);
+        const remaining = sessions.filter((s) => s.conversationId !== conversationId);
+        setSessions(remaining);
+
+        if (session?.conversationId === conversationId) {
+          if (activeWorkspace) {
+            const nextSummary = remaining[0];
+            await openSessionForWorkspace(activeWorkspace.path, {
+              conversationId: nextSummary?.conversationId,
+              model: session.model ?? models[0]?.id,
+              effort: session.effort,
+              mode: session.mode,
+            });
+            await refreshSessions(activeWorkspace.id);
+          } else {
+            setSession(null);
+            setEntries([]);
+          }
+        }
+      } catch (err) {
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [
+      activeWorkspace,
+      models,
+      openSessionForWorkspace,
+      refreshSessions,
+      session,
+      sessions,
+    ]
+  );
 
   const handleSendPrompt = useCallback(
     async (text: string, attachments: string[] = []) => {
@@ -684,6 +796,8 @@ export function useAppController() {
     handleRemoveWorkspace,
     handleNewSession,
     handleSelectSession,
+    handleRenameSession,
+    handleDeleteSession,
     handleRestartSession,
     handleSendPrompt,
     handleCancelTurn,

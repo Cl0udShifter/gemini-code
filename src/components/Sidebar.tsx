@@ -22,6 +22,8 @@ interface SidebarProps {
   onRemoveWorkspace: (workspaceId: string) => void;
   onSelectSession: (summary: SessionSummary) => void;
   onNewSession: () => void;
+  onRenameSession: (conversationId: string, title: string) => void;
+  onDeleteSession: (conversationId: string) => void;
   onOpenSettings: () => void;
   onCloseMobile: () => void;
 }
@@ -52,6 +54,8 @@ export function Sidebar({
   onRemoveWorkspace,
   onSelectSession,
   onNewSession,
+  onRenameSession,
+  onDeleteSession,
   onOpenSettings,
   onCloseMobile,
 }: SidebarProps) {
@@ -59,6 +63,9 @@ export function Sidebar({
   const [addingManual, setAddingManual] = useState(false);
   const [manualPath, setManualPath] = useState("");
   const [manualLabel, setManualLabel] = useState("");
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const wsPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -108,9 +115,26 @@ export function Sidebar({
     }
   };
 
+  const startEditingSession = (summary: SessionSummary) => {
+    setConfirmDeleteId(null);
+    setEditingSessionId(summary.conversationId);
+    setEditingTitle(summary.title);
+  };
+
+  const commitRenameSession = (conversationId: string) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed) {
+      onRenameSession(conversationId, trimmed);
+    }
+    setEditingSessionId(null);
+    setEditingTitle("");
+  };
+
   const renderSessionRow = (summary: SessionSummary) => {
     const isActive =
       !settingsOpen && activeSession?.conversationId === summary.conversationId;
+    const isEditing = editingSessionId === summary.conversationId;
+    const isConfirmingDelete = confirmDeleteId === summary.conversationId;
     const statusTag =
       isActive && hasPendingPermission
         ? { text: "perm", color: "var(--accent-amber)" }
@@ -120,18 +144,45 @@ export function Sidebar({
             ? { text: "err", color: "var(--status-danger)" }
             : null;
 
+    if (isEditing) {
+      return (
+        <form
+          key={summary.conversationId}
+          onSubmit={(e) => {
+            e.preventDefault();
+            commitRenameSession(summary.conversationId);
+          }}
+          className="px-2 py-1.5 rounded-[3px] space-y-1"
+          style={{
+            backgroundColor: "var(--bg-input)",
+            borderLeft: "2px solid var(--accent-amber)",
+          }}
+        >
+          <input
+            type="text"
+            value={editingTitle}
+            onChange={(e) => setEditingTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setEditingSessionId(null);
+                setEditingTitle("");
+              }
+            }}
+            onBlur={() => commitRenameSession(summary.conversationId)}
+            aria-label="Novo nome da sessao"
+            className="tui-field w-full h-[24px] px-1.5 text-[12px]"
+            autoFocus
+          />
+        </form>
+      );
+    }
+
     return (
-      <button
+      <div
         key={summary.conversationId}
-        type="button"
-        onClick={() => {
-          onSelectSession(summary);
-          onCloseMobile();
-        }}
-        className="w-full text-left px-2 py-2 rounded-[3px] cursor-pointer transition-colors"
+        className="group w-full px-2 py-2 rounded-[3px] transition-colors"
         style={{
           backgroundColor: isActive ? "var(--bg-input)" : "transparent",
-          border: "none",
           borderLeft: isActive
             ? "2px solid var(--accent-amber)"
             : "2px solid transparent",
@@ -139,12 +190,76 @@ export function Sidebar({
           fontFamily: "var(--font-tui)",
         }}
       >
-        <div className="flex items-center justify-between gap-2 text-[12.5px]">
-          <span className="truncate">
+        <div className="flex items-center justify-between gap-1.5 text-[12.5px]">
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onSelectSession(summary);
+              onCloseMobile();
+            }}
+            onDoubleClick={() => startEditingSession(summary)}
+            className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer truncate"
+            style={{
+              color: isActive ? "var(--fg-primary)" : "var(--fg-muted)",
+              fontFamily: "var(--font-tui)",
+            }}
+            title={`${summary.title} (duplo clique para renomear)`}
+          >
             {summary.pinned ? "* " : ""}
             {summary.title}
-          </span>
+          </button>
+
+          {isConfirmingDelete ? (
+            <div className="flex items-center gap-1 shrink-0 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  onDeleteSession(summary.conversationId);
+                }}
+                className="bg-transparent border-0 p-0 cursor-pointer font-semibold"
+                style={{ color: "var(--status-danger)", fontFamily: "var(--font-tui)" }}
+                aria-label={`Confirmar exclusao de ${summary.title}`}
+              >
+                [del]
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(null)}
+                className="bg-transparent border-0 p-0 cursor-pointer"
+                style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-tui)" }}
+                aria-label="Cancelar exclusao"
+              >
+                [n]
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]">
+              <button
+                type="button"
+                onClick={() => startEditingSession(summary)}
+                className="bg-transparent border-0 p-0 cursor-pointer"
+                style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-tui)" }}
+                title="Renomear sessao"
+                aria-label={`Renomear sessao ${summary.title}`}
+              >
+                [r]
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(summary.conversationId)}
+                className="bg-transparent border-0 p-0 cursor-pointer"
+                style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-tui)" }}
+                title="Deletar sessao"
+                aria-label={`Deletar sessao ${summary.title}`}
+              >
+                [x]
+              </button>
+            </div>
+          )}
         </div>
+
         <div
           className="flex items-center justify-between text-[11px] mt-0.5"
           style={{ color: "var(--fg-subtle)" }}
@@ -161,7 +276,7 @@ export function Sidebar({
             <span>{formatRelativeTime(summary.updatedAt)}</span>
           )}
         </div>
-      </button>
+      </div>
     );
   };
 

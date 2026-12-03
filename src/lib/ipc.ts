@@ -6,11 +6,13 @@ import {
   previewCancelTurn,
   previewCheckHealth,
   previewCloseSession,
+  previewDeleteSession,
   previewGetPreference,
   previewListModels,
   previewListSessions,
   previewListWorkspaces,
   previewRemoveWorkspace,
+  previewRenameSession,
   previewRespondPermission,
   previewSendPrompt,
   previewSetPreference,
@@ -331,6 +333,19 @@ export async function updateSessionOptions(input: {
 export async function listModels(): Promise<ModelOption[]> {
   if (!isTauriRuntime()) return previewListModels();
   return invoke<ModelOption[]>("list_models");
+}
+
+export async function renameSession(
+  conversationId: string,
+  title: string
+): Promise<SessionSummary> {
+  if (!isTauriRuntime()) return previewRenameSession(conversationId, title);
+  return invoke<SessionSummary>("rename_session", { conversationId, title });
+}
+
+export async function deleteSession(conversationId: string): Promise<void> {
+  if (!isTauriRuntime()) return previewDeleteSession(conversationId);
+  return invoke<void>("delete_session", { conversationId });
 }
 
 export async function subscribeCoreEvents(

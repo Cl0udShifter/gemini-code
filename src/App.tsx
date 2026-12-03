@@ -178,6 +178,8 @@ export function App() {
             onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
             onSelectSession={(s) => void ctrl.handleSelectSession(s)}
             onNewSession={() => void ctrl.handleNewSession()}
+            onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
+            onDeleteSession={(id) => void ctrl.handleDeleteSession(id)}
             onOpenSettings={() => ctrl.setSettingsOpen(true)}
             onCloseMobile={() => {
               if (window.innerWidth < 768 && ctrl.sidebarOpen) {

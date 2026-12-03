@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
 
@@ -48,19 +48,23 @@ pub struct UpdateSessionOptionsInput {
     pub mode: Option<ExecutionMode>,
 }
 
-struct ActiveSession {
-    session_id: String,
-    acp_session_id: RwLock<String>,
-    state: RwLock<SessionState>,
-    active_turn_id: RwLock<Option<String>>,
+/// Persistent hidden `agy acp --stdio` worker shared across sessions in the same workspace.
+struct AcpWorker {
+    workspace_key: String,
+    alive: AtomicBool,
     next_rpc_id: AtomicU64,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Child>,
     pending_rpcs: Mutex<HashMap<String, oneshot::Sender<Result<Value, AppError>>>>,
-    pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
+    /// Maps ACP `sessionId` -> logical `ActiveSession` so updates and permissions route cleanly.
+    sessions_by_acp_id: RwLock<HashMap<String, Arc<ActiveSession>>>,
 }
 
-impl ActiveSession {
+impl AcpWorker {
+    fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
     fn alloc_id(&self) -> u64 {
         self.next_rpc_id.fetch_add(1, Ordering::Relaxed)
     }
@@ -116,11 +120,28 @@ impl ActiveSession {
             }
         }
     }
+
+    async fn kill(&self) {
+        self.alive.store(false, Ordering::Relaxed);
+        *self.stdin.lock().await = None;
+        let _ = self.child.lock().await.kill().await;
+    }
+}
+
+struct ActiveSession {
+    session_id: String,
+    acp_session_id: String,
+    worker: Arc<AcpWorker>,
+    state: RwLock<SessionState>,
+    active_turn_id: RwLock<Option<String>>,
+    pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
 }
 
 pub struct SessionManager {
     sink: Arc<dyn EventSink>,
     store: Arc<AppStore>,
+    workers: RwLock<HashMap<String, Arc<AcpWorker>>>,
+    worker_spawn_lock: Mutex<()>,
     sessions: RwLock<HashMap<String, Arc<ActiveSession>>>,
 }
 
@@ -129,18 +150,25 @@ impl SessionManager {
         Self {
             sink,
             store,
+            workers: RwLock::new(HashMap::new()),
+            worker_spawn_lock: Mutex::new(()),
             sessions: RwLock::new(HashMap::new()),
         }
     }
 
-    pub async fn start_session(&self, input: StartSessionInput) -> Result<SessionState, AppError> {
-        let ws_path = input.workspace_path.trim();
-        if ws_path.is_empty() || !Path::new(ws_path).is_dir() {
-            return Err(AppError::with_details(
-                ErrorCode::WorkspaceNotFound,
-                "Workspace directory does not exist",
-                ws_path,
-            ));
+    async fn get_or_spawn_worker(&self, ws_path: &str) -> Result<Arc<AcpWorker>, AppError> {
+        let key = normalize_workspace_key(ws_path);
+        if let Some(existing) = self.workers.read().await.get(&key).cloned() {
+            if existing.is_alive() {
+                return Ok(existing);
+            }
+        }
+
+        let _guard = self.worker_spawn_lock.lock().await;
+        if let Some(existing) = self.workers.read().await.get(&key).cloned() {
+            if existing.is_alive() {
+                return Ok(existing);
+            }
         }
 
         let override_path = self.store.get_agy_binary_override()?;
@@ -177,13 +205,92 @@ impl SessionManager {
             AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stderr")
         })?;
 
+        let worker = Arc::new(AcpWorker {
+            workspace_key: key.clone(),
+            alive: AtomicBool::new(true),
+            next_rpc_id: AtomicU64::new(1),
+            stdin: Mutex::new(Some(stdin)),
+            child: Mutex::new(child),
+            pending_rpcs: Mutex::new(HashMap::new()),
+            sessions_by_acp_id: RwLock::new(HashMap::new()),
+        });
+
+        spawn_stdout_reader_with_pipe(Arc::clone(&worker), stdout, Arc::clone(&self.sink));
+        spawn_stderr_reader(Arc::clone(&worker), stderr, Arc::clone(&self.sink));
+
+        let init_id = worker.alloc_id();
+        if let Err(err) = worker
+            .call_rpc(build_initialize_request(init_id), Duration::from_secs(15))
+            .await
+        {
+            worker.kill().await;
+            return Err(err);
+        }
+
+        self.workers.write().await.insert(key, Arc::clone(&worker));
+        Ok(worker)
+    }
+
+    pub async fn start_session(&self, input: StartSessionInput) -> Result<SessionState, AppError> {
+        let ws_path = input.workspace_path.trim();
+        if ws_path.is_empty() || !Path::new(ws_path).is_dir() {
+            return Err(AppError::with_details(
+                ErrorCode::WorkspaceNotFound,
+                "Workspace directory does not exist",
+                ws_path,
+            ));
+        }
+
+        let ws_key = normalize_workspace_key(ws_path);
+
+        // Fast path: if the requested conversation is already live on a healthy worker, return immediately.
+        if let Some(conv_id) = input
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let existing = {
+                let map = self.sessions.read().await;
+                map.values()
+                    .find(|s| {
+                        s.acp_session_id == conv_id
+                            && s.worker.workspace_key == ws_key
+                            && s.worker.is_alive()
+                    })
+                    .cloned()
+            };
+            if let Some(active) = existing {
+                let st = active.state.read().await.clone();
+                self.sink.emit(CoreEvent::SessionState(st.clone()));
+                return Ok(st);
+            }
+        }
+
+        let worker = self.get_or_spawn_worker(ws_path).await?;
+
+        let sess_rpc_id = worker.alloc_id();
+        let sess_req = match input
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(conv_id) => build_session_load_request(sess_rpc_id, conv_id, ws_path),
+            None => build_session_new_request(sess_rpc_id, ws_path),
+        };
+        let sess_res = worker.call_rpc(sess_req, Duration::from_secs(20)).await?;
         let session_id = Uuid::new_v4().to_string();
+        let acp_sid = sess_res
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .or_else(|| input.conversation_id.clone())
+            .unwrap_or_else(|| session_id.clone());
+
         let initial_state = SessionState {
             session_id: session_id.clone(),
-            conversation_id: input
-                .conversation_id
-                .clone()
-                .unwrap_or_else(|| session_id.clone()),
+            conversation_id: acp_sid.clone(),
             workspace_path: ws_path.to_string(),
             status: SessionStatus::Idle,
             model: input.model.clone(),
@@ -194,91 +301,72 @@ impl SessionManager {
 
         let active = Arc::new(ActiveSession {
             session_id: session_id.clone(),
-            acp_session_id: RwLock::new(String::new()),
-            state: RwLock::new(initial_state),
+            acp_session_id: acp_sid.clone(),
+            worker: Arc::clone(&worker),
+            state: RwLock::new(initial_state.clone()),
             active_turn_id: RwLock::new(None),
-            next_rpc_id: AtomicU64::new(1),
-            stdin: Mutex::new(Some(stdin)),
-            child: Mutex::new(child),
-            pending_rpcs: Mutex::new(HashMap::new()),
             pending_permissions: Mutex::new(HashMap::new()),
         });
 
-        spawn_stdout_reader_with_pipe(Arc::clone(&active), stdout, Arc::clone(&self.sink));
-        spawn_stderr_reader(session_id.clone(), stderr, Arc::clone(&self.sink));
-
-        // 1. ACP initialize handshake
-        let init_id = active.alloc_id();
-        active
-            .call_rpc(build_initialize_request(init_id), Duration::from_secs(15))
-            .await?;
-
-        // 2. Create or resume ACP session
-        let sess_rpc_id = active.alloc_id();
-        let sess_req = match input.conversation_id.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(conv_id) => build_session_load_request(sess_rpc_id, conv_id, ws_path),
-            None => build_session_new_request(sess_rpc_id, ws_path),
-        };
-        let sess_res = active.call_rpc(sess_req, Duration::from_secs(20)).await?;
-        let acp_sid = sess_res
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .or_else(|| input.conversation_id.clone())
-            .unwrap_or_else(|| session_id.clone());
-
-        *active.acp_session_id.write().await = acp_sid.clone();
-        {
-            let mut st = active.state.write().await;
-            st.conversation_id = acp_sid.clone();
-        }
-
-        // 3. Apply optional startup overrides (mode / model / effort)
-        if let Some(mode) = input.mode {
-            let id = active.alloc_id();
-            let _ = active
-                .call_rpc(
-                    build_set_mode_request(id, &acp_sid, mode),
-                    Duration::from_secs(10),
-                )
-                .await;
-        }
-        if let Some(ref model) = input.model {
-            let id = active.alloc_id();
-            let _ = active
-                .call_rpc(
-                    build_set_config_option_request(id, &acp_sid, "model", model),
-                    Duration::from_secs(10),
-                )
-                .await;
-        }
-        if let Some(effort) = input.effort {
-            let id = active.alloc_id();
-            let _ = active
-                .call_rpc(
-                    build_set_effort_request(id, &acp_sid, effort),
-                    Duration::from_secs(10),
-                )
-                .await;
-        }
-
-        let final_state = active.state.read().await.clone();
+        worker
+            .sessions_by_acp_id
+            .write()
+            .await
+            .insert(acp_sid.clone(), Arc::clone(&active));
         self.sessions
             .write()
             .await
-            .insert(session_id.clone(), active);
+            .insert(session_id.clone(), Arc::clone(&active));
+
+        // Apply non-default startup overrides asynchronously so session creation returns immediately.
+        let mode_override = input.mode.filter(|m| *m != ExecutionMode::Default);
+        let model_override = input.model.clone().filter(|m| !m.trim().is_empty());
+        let effort_override = input.effort.filter(|e| *e != EffortLevel::Medium);
+        if mode_override.is_some() || model_override.is_some() || effort_override.is_some() {
+            let worker_bg = Arc::clone(&worker);
+            let acp_sid_bg = acp_sid.clone();
+            tokio::spawn(async move {
+                if let Some(mode) = mode_override {
+                    let id = worker_bg.alloc_id();
+                    let _ = worker_bg
+                        .call_rpc(
+                            build_set_mode_request(id, &acp_sid_bg, mode),
+                            Duration::from_secs(10),
+                        )
+                        .await;
+                }
+                if let Some(model) = model_override {
+                    let id = worker_bg.alloc_id();
+                    let _ = worker_bg
+                        .call_rpc(
+                            build_set_config_option_request(id, &acp_sid_bg, "model", &model),
+                            Duration::from_secs(10),
+                        )
+                        .await;
+                }
+                if let Some(effort) = effort_override {
+                    let id = worker_bg.alloc_id();
+                    let _ = worker_bg
+                        .call_rpc(
+                            build_set_effort_request(id, &acp_sid_bg, effort),
+                            Duration::from_secs(10),
+                        )
+                        .await;
+                }
+            });
+        }
 
         let ws_id = self.store.find_workspace_id_by_path(ws_path).ok().flatten();
         let _ = self.store.upsert_session_metadata(
-            &final_state.conversation_id,
+            &initial_state.conversation_id,
             ws_id.as_deref(),
             None,
-            &final_state.usage,
+            &initial_state.usage,
         );
 
         self.sink
-            .emit(CoreEvent::SessionState(final_state.clone()));
-        Ok(final_state)
+            .emit(CoreEvent::SessionState(initial_state.clone()));
+        Ok(initial_state)
     }
 
     pub async fn send_prompt(
@@ -295,7 +383,6 @@ impl SessionManager {
         }
 
         let session = self.get_session(session_id).await?;
-        let acp_sid = session.acp_session_id.read().await.clone();
         let turn_id = Uuid::new_v4().to_string();
         *session.active_turn_id.write().await = Some(turn_id.clone());
 
@@ -305,8 +392,8 @@ impl SessionManager {
             self.sink.emit(CoreEvent::SessionState(st.clone()));
         }
 
-        let rpc_id = session.alloc_id();
-        let req = build_prompt_request(rpc_id, &acp_sid, &text, &attachments);
+        let rpc_id = session.worker.alloc_id();
+        let req = build_prompt_request(rpc_id, &session.acp_session_id, &text, &attachments);
         let sink = Arc::clone(&self.sink);
         let store = Arc::clone(&self.store);
         let session_clone = Arc::clone(&session);
@@ -314,6 +401,7 @@ impl SessionManager {
 
         tokio::spawn(async move {
             let res = session_clone
+                .worker
                 .call_rpc(req, Duration::from_secs(60 * 30))
                 .await;
             let duration_ms = started_at.elapsed().as_millis() as u64;
@@ -380,15 +468,16 @@ impl SessionManager {
 
     pub async fn cancel_turn(&self, session_id: &str) -> Result<(), AppError> {
         let session = self.get_session(session_id).await?;
-        let acp_sid = session.acp_session_id.read().await.clone();
-        session.send_json(&build_cancel_notification(&acp_sid)).await?;
+        session
+            .worker
+            .send_json(&build_cancel_notification(&session.acp_session_id))
+            .await?;
 
-        // Give `agy acp` up to 3s to settle cancellation gracefully; otherwise terminate child cleanly.
         let session_clone = Arc::clone(&session);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
             if session_clone.active_turn_id.read().await.is_some() {
-                let _ = session_clone.child.lock().await.kill().await;
+                session_clone.worker.kill().await;
             }
         });
 
@@ -421,7 +510,7 @@ impl SessionManager {
             pending.allow_option_id.as_deref(),
             pending.deny_option_id.as_deref(),
         );
-        session.send_json(&response).await?;
+        session.worker.send_json(&response).await?;
 
         let mut st = session.state.write().await;
         st.status = SessionStatus::Running;
@@ -434,33 +523,40 @@ impl SessionManager {
         input: UpdateSessionOptionsInput,
     ) -> Result<SessionState, AppError> {
         let session = self.get_session(&input.session_id).await?;
-        let acp_sid = session.acp_session_id.read().await.clone();
 
         if let Some(mode) = input.mode {
-            let id = session.alloc_id();
+            let id = session.worker.alloc_id();
             session
+                .worker
                 .call_rpc(
-                    build_set_mode_request(id, &acp_sid, mode),
+                    build_set_mode_request(id, &session.acp_session_id, mode),
                     Duration::from_secs(10),
                 )
                 .await?;
             session.state.write().await.mode = mode;
         }
         if let Some(ref model) = input.model {
-            let id = session.alloc_id();
+            let id = session.worker.alloc_id();
             session
+                .worker
                 .call_rpc(
-                    build_set_config_option_request(id, &acp_sid, "model", model),
+                    build_set_config_option_request(
+                        id,
+                        &session.acp_session_id,
+                        "model",
+                        model,
+                    ),
                     Duration::from_secs(10),
                 )
                 .await?;
             session.state.write().await.model = Some(model.clone());
         }
         if let Some(effort) = input.effort {
-            let id = session.alloc_id();
+            let id = session.worker.alloc_id();
             session
+                .worker
                 .call_rpc(
-                    build_set_effort_request(id, &acp_sid, effort),
+                    build_set_effort_request(id, &session.acp_session_id, effort),
                     Duration::from_secs(10),
                 )
                 .await?;
@@ -486,19 +582,43 @@ impl SessionManager {
                 )
             })?;
 
-        *session.stdin.lock().await = None;
-        let _ = session.child.lock().await.kill().await;
+        session
+            .worker
+            .sessions_by_acp_id
+            .write()
+            .await
+            .remove(&session.acp_session_id);
+
+        if session.active_turn_id.read().await.is_some() {
+            let _ = session
+                .worker
+                .send_json(&build_cancel_notification(&session.acp_session_id))
+                .await;
+        }
         Ok(())
     }
 
-    pub async fn shutdown_all(&self) {
-        let drained: Vec<Arc<ActiveSession>> = {
-            let mut map = self.sessions.write().await;
-            map.drain().map(|(_, s)| s).collect()
+    pub async fn close_by_conversation_id(&self, conversation_id: &str) {
+        let matching_ids: Vec<String> = {
+            let map = self.sessions.read().await;
+            map.values()
+                .filter(|s| s.acp_session_id == conversation_id)
+                .map(|s| s.session_id.clone())
+                .collect()
         };
-        for session in drained {
-            *session.stdin.lock().await = None;
-            let _ = session.child.lock().await.kill().await;
+        for sid in matching_ids {
+            let _ = self.close_session(&sid).await;
+        }
+    }
+
+    pub async fn shutdown_all(&self) {
+        self.sessions.write().await.clear();
+        let workers: Vec<Arc<AcpWorker>> = {
+            let mut map = self.workers.write().await;
+            map.drain().map(|(_, w)| w).collect()
+        };
+        for worker in workers {
+            worker.kill().await;
         }
     }
 
@@ -518,9 +638,40 @@ impl SessionManager {
     }
 }
 
+fn normalize_workspace_key(path: &str) -> String {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
+    let raw = canonical.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        raw.strip_prefix(r"\\?\")
+            .unwrap_or(&raw)
+            .to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        raw
+    }
+}
+
+async fn resolve_target_session(
+    worker: &AcpWorker,
+    params: &Value,
+) -> Option<Arc<ActiveSession>> {
+    let map = worker.sessions_by_acp_id.read().await;
+    if let Some(sid) = params.get("sessionId").and_then(Value::as_str) {
+        if let Some(found) = map.get(sid) {
+            return Some(Arc::clone(found));
+        }
+    }
+    if map.len() == 1 {
+        return map.values().next().cloned();
+    }
+    None
+}
+
 fn spawn_stdout_reader_with_pipe(
-    session: Arc<ActiveSession>,
-    stdout: tokio::process::ChildStdout,
+    worker: Arc<AcpWorker>,
+    stdout: ChildStdout,
     sink: Arc<dyn EventSink>,
 ) {
     tokio::spawn(async move {
@@ -533,7 +684,7 @@ fn spawn_stdout_reader_with_pipe(
             match parse_acp_line(trimmed) {
                 Ok(AcpInbound::Response { id, result, error }) => {
                     let key = id.to_string();
-                    if let Some(tx) = session.pending_rpcs.lock().await.remove(&key) {
+                    if let Some(tx) = worker.pending_rpcs.lock().await.remove(&key) {
                         if let Some(err_val) = error {
                             let msg = err_val
                                 .get("message")
@@ -553,48 +704,61 @@ fn spawn_stdout_reader_with_pipe(
                 }
                 Ok(AcpInbound::Notification { method, params }) => {
                     if method == "session/update" {
-                        let turn_id = session
-                            .active_turn_id
-                            .read()
-                            .await
-                            .clone()
-                            .unwrap_or_else(|| "session".to_string());
-                        if let Some(ev) =
-                            translate_session_update(&session.session_id, &turn_id, &params)
-                        {
-                            sink.emit(ev);
+                        if let Some(session) = resolve_target_session(&worker, &params).await {
+                            let turn_id = session
+                                .active_turn_id
+                                .read()
+                                .await
+                                .clone()
+                                .unwrap_or_else(|| "session".to_string());
+                            if let Some(ev) =
+                                translate_session_update(&session.session_id, &turn_id, &params)
+                            {
+                                sink.emit(ev);
+                            }
                         }
                     }
                 }
                 Ok(AcpInbound::Request { id, method, params }) => {
                     if method == "session/request_permission" {
-                        let parsed = parse_permission_request(&session.session_id, id, &params);
-                        let req_payload = parsed.request.clone();
-                        session
-                            .pending_permissions
-                            .lock()
-                            .await
-                            .insert(req_payload.request_id.clone(), parsed);
+                        if let Some(session) = resolve_target_session(&worker, &params).await {
+                            let parsed = parse_permission_request(&session.session_id, id, &params);
+                            let req_payload = parsed.request.clone();
+                            session
+                                .pending_permissions
+                                .lock()
+                                .await
+                                .insert(req_payload.request_id.clone(), parsed);
 
-                        {
-                            let mut st = session.state.write().await;
-                            st.status = SessionStatus::AwaitingPermission;
-                            sink.emit(CoreEvent::SessionState(st.clone()));
+                            {
+                                let mut st = session.state.write().await;
+                                st.status = SessionStatus::AwaitingPermission;
+                                sink.emit(CoreEvent::SessionState(st.clone()));
+                            }
+                            sink.emit(CoreEvent::PermissionRequest(req_payload));
                         }
-                        sink.emit(CoreEvent::PermissionRequest(req_payload));
                     }
                 }
                 Err(err) => {
-                    sink.emit(CoreEvent::SessionError(SessionErrorEvent {
-                        session_id: session.session_id.clone(),
-                        error: err.to_payload(),
-                    }));
+                    let sessions: Vec<Arc<ActiveSession>> = worker
+                        .sessions_by_acp_id
+                        .read()
+                        .await
+                        .values()
+                        .cloned()
+                        .collect();
+                    for session in sessions {
+                        sink.emit(CoreEvent::SessionError(SessionErrorEvent {
+                            session_id: session.session_id.clone(),
+                            error: err.to_payload(),
+                        }));
+                    }
                 }
             }
         }
 
-        // EOF: resolve any still-pending RPCs as crashed so callers never hang.
-        let mut pending = session.pending_rpcs.lock().await;
+        worker.alive.store(false, Ordering::Relaxed);
+        let mut pending = worker.pending_rpcs.lock().await;
         for (_, tx) in pending.drain() {
             let _ = tx.send(Err(AppError::new(
                 ErrorCode::AgyProcessCrashed,
@@ -605,22 +769,32 @@ fn spawn_stdout_reader_with_pipe(
 }
 
 fn spawn_stderr_reader(
-    session_id: String,
-    stderr: tokio::process::ChildStderr,
+    worker: Arc<AcpWorker>,
+    stderr: ChildStderr,
     sink: Arc<dyn EventSink>,
 ) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
+            let active_session_id = worker
+                .sessions_by_acp_id
+                .read()
+                .await
+                .values()
+                .next()
+                .map(|s| s.session_id.clone());
+
             if let Some(code) = classify_stderr(&line) {
-                sink.emit(CoreEvent::SessionError(SessionErrorEvent {
-                    session_id: session_id.clone(),
-                    error: AppError::with_details(code, "agy reported an error", &line)
-                        .to_payload(),
-                }));
+                if let Some(ref sid) = active_session_id {
+                    sink.emit(CoreEvent::SessionError(SessionErrorEvent {
+                        session_id: sid.clone(),
+                        error: AppError::with_details(code, "agy reported an error", &line)
+                            .to_payload(),
+                    }));
+                }
             }
             sink.emit(CoreEvent::StderrLine(StderrLineEvent {
-                session_id: Some(session_id.clone()),
+                session_id: active_session_id,
                 line,
                 timestamp: now_unix_ms(),
             }));

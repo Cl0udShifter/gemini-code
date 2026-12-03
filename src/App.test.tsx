@@ -83,4 +83,63 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(container.textContent).toContain("Restart session");
     expect(container.textContent).toContain("Open stderr");
   });
+
+  it("allows renaming and deleting a session from the sidebar", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const renameBtn = container.querySelector(
+      'button[aria-label="Renomear sessao Fix SQLite token cache migration"]'
+    ) as HTMLButtonElement | null;
+    expect(renameBtn).toBeTruthy();
+
+    await act(async () => {
+      renameBtn?.click();
+    });
+
+    const input = container.querySelector(
+      'input[aria-label="Novo nome da sessao"]'
+    ) as HTMLInputElement | null;
+    expect(input).toBeTruthy();
+
+    await act(async () => {
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        )?.set;
+        setter?.call(input, "Sessao renomeada");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.textContent).toContain("Sessao renomeada");
+
+    const deleteBtn = container.querySelector(
+      'button[aria-label="Deletar sessao Sessao renomeada"]'
+    ) as HTMLButtonElement | null;
+    expect(deleteBtn).toBeTruthy();
+
+    await act(async () => {
+      deleteBtn?.click();
+    });
+
+    const confirmBtn = container.querySelector(
+      'button[aria-label="Confirmar exclusao de Sessao renomeada"]'
+    ) as HTMLButtonElement | null;
+    expect(confirmBtn).toBeTruthy();
+
+    await act(async () => {
+      confirmBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.textContent).not.toContain("Sessao renomeada");
+  });
 });

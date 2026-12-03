@@ -488,3 +488,45 @@ export async function previewUpdateOptions(input: {
   emit("onSessionState", activeSession);
   return activeSession;
 }
+
+export async function previewRenameSession(
+  conversationId: string,
+  title: string
+): Promise<SessionSummary> {
+  const trimmed = title.trim();
+  if (!trimmed) {
+    throw { code: "INVALID_INPUT", message: "Session title cannot be empty", details: null };
+  }
+  const existing = PREVIEW_SESSIONS.find((s) => s.conversationId === conversationId);
+  if (existing) {
+    existing.title = trimmed;
+    existing.updatedAt = Date.now();
+    return { ...existing };
+  }
+  const created: SessionSummary = {
+    conversationId,
+    workspaceId: PREVIEW_WORKSPACES[0]?.id ?? null,
+    title: trimmed,
+    pinned: false,
+    updatedAt: Date.now(),
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 0,
+    },
+  };
+  PREVIEW_SESSIONS.unshift(created);
+  return { ...created };
+}
+
+export async function previewDeleteSession(conversationId: string): Promise<void> {
+  const idx = PREVIEW_SESSIONS.findIndex((s) => s.conversationId === conversationId);
+  if (idx >= 0) {
+    PREVIEW_SESSIONS.splice(idx, 1);
+  }
+  if (activeSession?.conversationId === conversationId) {
+    activeSession = null;
+  }
+}

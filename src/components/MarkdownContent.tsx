@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copyToClipboard } from "../lib/desktop";
 
 interface MarkdownBlock {
@@ -177,11 +177,79 @@ interface MarkdownContentProps {
   streaming?: boolean;
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function useSmoothStream(targetText: string, streaming: boolean): {
+  visibleText: string;
+  revealing: boolean;
+} {
+  const [visibleLen, setVisibleLen] = useState<number>(() =>
+    streaming && !prefersReducedMotion() ? 0 : targetText.length
+  );
+  const targetLenRef = useRef(targetText.length);
+  const streamingRef = useRef(streaming);
+
+  useEffect(() => {
+    targetLenRef.current = targetText.length;
+    streamingRef.current = streaming;
+  }, [targetText.length, streaming]);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setVisibleLen(targetText.length);
+      return;
+    }
+    if (!streaming && visibleLen >= targetText.length) {
+      return;
+    }
+    if (visibleLen > targetText.length) {
+      setVisibleLen(targetText.length);
+      return;
+    }
+    if (visibleLen >= targetText.length) {
+      return;
+    }
+
+    let rafId = 0;
+    const step = () => {
+      setVisibleLen((current) => {
+        const target = targetLenRef.current;
+        if (current >= target) return target;
+        const remaining = target - current;
+        // Adaptive smooth reveal: word-like glide on small bursts, catches up cleanly on large chunks.
+        const delta = Math.max(2, Math.ceil(remaining / (streamingRef.current ? 12 : 6)));
+        const next = Math.min(target, current + delta);
+        if (next < target) {
+          rafId = window.requestAnimationFrame(step);
+        }
+        return next;
+      });
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [targetText.length, streaming, visibleLen]);
+
+  const effectiveLen = Math.min(visibleLen, targetText.length);
+  return {
+    visibleText: targetText.slice(0, effectiveLen),
+    revealing: streaming || effectiveLen < targetText.length,
+  };
+}
+
 export function MarkdownContent({ text, streaming = false }: MarkdownContentProps) {
-  const blocks = parseBlocks(text);
+  const { visibleText, revealing } = useSmoothStream(text, streaming);
+  const blocks = parseBlocks(visibleText);
 
   if (blocks.length === 0) {
-    return streaming ? <span className="tui-cursor" aria-hidden="true" /> : null;
+    return revealing ? <span className="tui-cursor" aria-hidden="true" /> : null;
   }
 
   return (
@@ -193,7 +261,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
           return (
             <div key={`b-${index}`}>
               <CodeBlock code={block.content} lang={block.lang} />
-              {isLast && streaming ? (
+              {isLast && revealing ? (
                 <span className="tui-cursor" aria-hidden="true" />
               ) : null}
             </div>
@@ -208,7 +276,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
               style={{ color: "var(--fg-primary)" }}
             >
               {renderInline(block.content)}
-              {isLast && streaming ? (
+              {isLast && revealing ? (
                 <span className="tui-cursor" aria-hidden="true" />
               ) : null}
             </div>
@@ -226,7 +294,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
               {block.items.map((item, itemIdx) => (
                 <li key={`li-${itemIdx}`}>
                   {renderInline(item)}
-                  {isLast && streaming && itemIdx === block.items!.length - 1 ? (
+                  {isLast && revealing && itemIdx === block.items!.length - 1 ? (
                     <span className="tui-cursor" aria-hidden="true" />
                   ) : null}
                 </li>
@@ -238,7 +306,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
         return (
           <p key={`b-${index}`} className="m-0 whitespace-pre-wrap">
             {renderInline(block.content)}
-            {isLast && streaming ? (
+            {isLast && revealing ? (
               <span className="tui-cursor" aria-hidden="true" />
             ) : null}
           </p>

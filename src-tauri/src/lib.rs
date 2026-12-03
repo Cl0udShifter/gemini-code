@@ -85,7 +85,9 @@ pub fn run() {
             commands::cancel_turn,
             commands::respond_permission,
             commands::update_session_options,
-            commands::list_models
+            commands::list_models,
+            commands::rename_session,
+            commands::delete_session
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");
