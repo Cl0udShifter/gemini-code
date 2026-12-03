@@ -10,6 +10,7 @@ import {
   listModels,
   listSessions,
   listWorkspaces,
+  pinSession,
   PREF_KEYS,
   removeWorkspace,
   renameSession,
@@ -46,9 +47,24 @@ import {
   type TranscriptEntry,
 } from "./transcript";
 
+export type MainView = "session" | "settings" | "mcp" | "plugins" | "agents";
+
 export interface StderrEntry extends StderrLineEvent {
   id: string;
   level: "INFO" | "WARN" | "ERR";
+}
+
+export interface ComposerDraftInsert {
+  id: number;
+  text: string;
+}
+
+function sortSessions(list: SessionSummary[]): SessionSummary[] {
+  return [...list].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
+    return a.conversationId.localeCompare(b.conversationId);
+  });
 }
 
 function classifyStderrLevel(line: string): "INFO" | "WARN" | "ERR" {
@@ -88,8 +104,17 @@ export function useAppController() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [stderrOpen, setStderrOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<MainView>("session");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [composerInsert, setComposerInsert] = useState<ComposerDraftInsert | null>(null);
+
+  const settingsOpen = activeView === "settings";
+  const setSettingsOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setActiveView((curr) => {
+      const target = typeof next === "function" ? next(curr === "settings") : next;
+      return target ? "settings" : "session";
+    });
+  }, []);
 
   const activeSessionIdRef = useRef<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
@@ -525,7 +550,7 @@ export function useAppController() {
     async (workspace: Workspace) => {
       setActiveWorkspaceId(workspace.id);
       activeWorkspaceIdRef.current = workspace.id;
-      setSettingsOpen(false);
+      setActiveView("session");
       const sessList = await refreshSessions(workspace.id);
       void openSessionForWorkspace(workspace.path, {
         workspaceId: workspace.id,
@@ -578,7 +603,7 @@ export function useAppController() {
 
   const handleNewSession = useCallback(async () => {
     if (!activeWorkspace) return;
-    setSettingsOpen(false);
+    setActiveView("session");
     await openSessionForWorkspace(activeWorkspace.path, {
       model: session?.model ?? models[0]?.id,
       effort: session?.effort ?? "medium",
@@ -598,7 +623,7 @@ export function useAppController() {
   const handleSelectSession = useCallback(
     async (summary: SessionSummary) => {
       if (!activeWorkspace) return;
-      setSettingsOpen(false);
+      setActiveView("session");
       await openSessionForWorkspace(activeWorkspace.path, {
         conversationId: summary.conversationId,
         model: session?.model ?? models[0]?.id,
@@ -634,6 +659,32 @@ export function useAppController() {
     session?.mode,
     session?.model,
   ]);
+
+  const handlePinSession = useCallback(
+    async (conversationId: string, pinned: boolean) => {
+      setGlobalError(null);
+      try {
+        const updated = await pinSession(conversationId, pinned);
+        setSessions((prev) =>
+          sortSessions(
+            prev.map((s) =>
+              s.conversationId === conversationId
+                ? { ...s, pinned: updated.pinned }
+                : s
+            )
+          )
+        );
+      } catch (err) {
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    []
+  );
+
+  const handleInsertIntoComposer = useCallback((snippet: string) => {
+    setActiveView("session");
+    setComposerInsert({ id: Date.now(), text: snippet });
+  }, []);
 
   const handleRenameSession = useCallback(
     async (conversationId: string, title: string) => {
@@ -831,9 +882,12 @@ export function useAppController() {
     installingUpdate,
     sidebarOpen,
     stderrOpen,
+    activeView,
     settingsOpen,
     paletteOpen,
+    composerInsert,
     setStderrOpen,
+    setActiveView,
     setSettingsOpen,
     setPaletteOpen,
     setGlobalError,
@@ -845,6 +899,8 @@ export function useAppController() {
     handleRemoveWorkspace,
     handleNewSession,
     handleSelectSession,
+    handlePinSession,
+    handleInsertIntoComposer,
     handleRenameSession,
     handleDeleteSession,
     handleRestartSession,

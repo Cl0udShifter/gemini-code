@@ -8,6 +8,9 @@ import { StderrDrawer } from "./components/StderrDrawer";
 import { Statusline } from "./components/Statusline";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { McpServersView } from "./components/McpServersView";
+import { PluginsView } from "./components/PluginsView";
+import { AgentsView } from "./components/AgentsView";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -62,8 +65,8 @@ export function App() {
 
       if (e.key === "Escape") {
         if (ctrl.paletteOpen) return; // native <dialog> closes itself
-        if (ctrl.settingsOpen) {
-          ctrl.setSettingsOpen(false);
+        if (ctrl.activeView !== "session") {
+          ctrl.setActiveView("session");
           return;
         }
         if (ctrl.session?.status === "running") {
@@ -82,7 +85,7 @@ export function App() {
         !mod &&
         !e.altKey &&
         !ctrl.paletteOpen &&
-        !ctrl.settingsOpen &&
+        ctrl.activeView === "session" &&
         !isEditableTarget(e.target) &&
         ctrl.pendingPermission
       ) {
@@ -172,15 +175,16 @@ export function App() {
             sessions={ctrl.sessions}
             activeSession={ctrl.session}
             hasPendingPermission={Boolean(ctrl.pendingPermission)}
-            settingsOpen={ctrl.settingsOpen}
+            activeView={ctrl.activeView}
             onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
             onAddWorkspace={(path, label) => ctrl.handleAddWorkspace(path, label)}
             onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
             onSelectSession={(s) => void ctrl.handleSelectSession(s)}
             onNewSession={() => void ctrl.handleNewSession()}
+            onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
             onDeleteSession={(id) => void ctrl.handleDeleteSession(id)}
-            onOpenSettings={() => ctrl.setSettingsOpen(true)}
+            onSelectView={(view) => ctrl.setActiveView(view)}
             onCloseMobile={() => {
               if (window.innerWidth < 768 && ctrl.sidebarOpen) {
                 ctrl.toggleSidebar();
@@ -190,7 +194,7 @@ export function App() {
         </div>
 
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          {ctrl.settingsOpen ? (
+          {ctrl.activeView === "settings" ? (
             <SettingsPanel
               health={ctrl.health}
               binaryOverride={ctrl.binaryOverride}
@@ -198,11 +202,28 @@ export function App() {
               updateStatus={ctrl.updateStatus}
               checkingUpdate={ctrl.checkingUpdate}
               installingUpdate={ctrl.installingUpdate}
-              onClose={() => ctrl.setSettingsOpen(false)}
+              onClose={() => ctrl.setActiveView("session")}
               onSaveBinaryPath={(path) => void ctrl.saveBinaryOverride(path)}
               onRecheckHealth={() => void ctrl.recheckHealth()}
               onCheckUpdate={() => void ctrl.handleCheckUpdate()}
               onInstallUpdate={() => void ctrl.handleInstallUpdate()}
+            />
+          ) : ctrl.activeView === "mcp" ? (
+            <McpServersView
+              hasActiveSession={Boolean(ctrl.session)}
+              onClose={() => ctrl.setActiveView("session")}
+              onRestartSession={() => void ctrl.handleRestartSession()}
+            />
+          ) : ctrl.activeView === "plugins" ? (
+            <PluginsView
+              hasActiveSession={Boolean(ctrl.session)}
+              onClose={() => ctrl.setActiveView("session")}
+              onRestartSession={() => void ctrl.handleRestartSession()}
+            />
+          ) : ctrl.activeView === "agents" ? (
+            <AgentsView
+              onClose={() => ctrl.setActiveView("session")}
+              onInsertAgent={ctrl.handleInsertIntoComposer}
             />
           ) : (
             <>
@@ -236,6 +257,7 @@ export function App() {
                 session={ctrl.session}
                 disabled={!ctrl.activeWorkspace || ctrl.startingSession}
                 hasPendingPermission={Boolean(ctrl.pendingPermission)}
+                draftInsert={ctrl.composerInsert}
                 onSend={ctrl.handleSendPrompt}
                 onCancel={() => void ctrl.handleCancelTurn()}
               />
@@ -255,24 +277,35 @@ export function App() {
         onUpdateModel={(model) => void ctrl.handleUpdateOptions({ model })}
         onUpdateEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
-        onOpenSettings={() => ctrl.setSettingsOpen((v) => !v)}
+        onOpenSettings={() =>
+          ctrl.setActiveView((v) => (v === "settings" ? "session" : "settings"))
+        }
       />
 
       <CommandPalette
         open={ctrl.paletteOpen}
         workspaces={ctrl.workspaces}
         sessions={ctrl.sessions}
+        activeSessionSummary={activeSessionSummary}
         models={ctrl.models}
         onClose={() => ctrl.setPaletteOpen(false)}
         onNewSession={() => void ctrl.handleNewSession()}
         onSelectSession={(s) => void ctrl.handleSelectSession(s)}
+        onPinActiveSession={() => {
+          if (activeSessionSummary) {
+            void ctrl.handlePinSession(
+              activeSessionSummary.conversationId,
+              !activeSessionSummary.pinned
+            );
+          }
+        }}
         onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
         onSelectModel={(model) => void ctrl.handleUpdateOptions({ model })}
         onSelectEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
         onSelectMode={(mode) => void ctrl.handleUpdateOptions({ mode })}
         onToggleSidebar={ctrl.toggleSidebar}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
-        onOpenSettings={() => ctrl.setSettingsOpen(true)}
+        onSelectView={(view) => ctrl.setActiveView(view)}
       />
     </div>
   );

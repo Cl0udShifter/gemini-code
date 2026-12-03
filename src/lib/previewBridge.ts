@@ -1,10 +1,14 @@
 import type {
+  AgentOption,
   AgyHealthStatus,
+  CliSettingsDocument,
   EffortLevel,
   ExecutionMode,
+  McpServerInfo,
   ModelOption,
   PermissionDecision,
   PermissionRequest,
+  PluginInfo,
   SessionErrorEvent,
   SessionState,
   SessionSummary,
@@ -529,4 +533,160 @@ export async function previewDeleteSession(conversationId: string): Promise<void
   if (activeSession?.conversationId === conversationId) {
     activeSession = null;
   }
+}
+
+export async function previewPinSession(
+  conversationId: string,
+  pinned: boolean
+): Promise<SessionSummary> {
+  const existing = PREVIEW_SESSIONS.find((s) => s.conversationId === conversationId);
+  if (existing) {
+    existing.pinned = pinned;
+    return { ...existing };
+  }
+  const created: SessionSummary = {
+    conversationId,
+    workspaceId: PREVIEW_WORKSPACES[0]?.id ?? null,
+    title: conversationId,
+    pinned,
+    updatedAt: Date.now(),
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 0,
+    },
+  };
+  PREVIEW_SESSIONS.unshift(created);
+  return { ...created };
+}
+
+const PREVIEW_MCP_SERVERS: McpServerInfo[] = [
+  {
+    name: "context7",
+    transportType: "stdio",
+    enabled: true,
+    target: "npx -y @upstash/context7-mcp",
+  },
+  {
+    name: "playwright",
+    transportType: "stdio",
+    enabled: true,
+    target: "npx -y @playwright/mcp@latest",
+  },
+  {
+    name: "postgres-local",
+    transportType: "http",
+    enabled: false,
+    target: "http://127.0.0.1:8787/mcp",
+  },
+];
+
+const PREVIEW_PLUGINS: PluginInfo[] = [
+  {
+    name: "web-design-craft",
+    enabled: true,
+    version: "1.4.2",
+    source: "marketplace",
+    components: ["skills", "rules"],
+  },
+  {
+    name: "modern-web-guidance",
+    enabled: true,
+    version: "2.1.0",
+    source: "official",
+    components: ["skills", "hooks"],
+  },
+  {
+    name: "legacy-git-macros",
+    enabled: false,
+    version: "0.8.0",
+    source: "local",
+    components: ["commands"],
+  },
+];
+
+const PREVIEW_AGENTS: AgentOption[] = [
+  {
+    id: "rust-auditor",
+    name: "Rust Core Auditor",
+    description: "Revisa seguranca de subprocessos, erros tipados e testes em src-tauri.",
+  },
+  {
+    id: "ui-craft",
+    name: "TUI Craft Reviewer",
+    description: "Audita aderencia ao DESIGN.md, contraste WCAG e atalhos de teclado.",
+  },
+  {
+    id: "release-prep",
+    name: "Release Checklist",
+    description: "Valida versoes, changelog e pipeline NSIS antes de tags v*.*.*.",
+  },
+];
+
+let previewCliSettings: Record<string, unknown> = {
+  defaultModel: "gemini-2.5-pro",
+  defaultEffort: "high",
+  defaultMode: "default",
+  autoCompact: true,
+  trustedWorkspaces: [
+    "C:\\Users\\Daniel\\Desktop\\meus projetos\\Gemini-code",
+  ],
+  permissions: {
+    allow: ["read_file", "list_dir"],
+    deny: ["rm -rf"],
+  },
+};
+
+export async function previewListMcpServers(): Promise<McpServerInfo[]> {
+  return PREVIEW_MCP_SERVERS.map((s) => ({ ...s }));
+}
+
+export async function previewToggleMcpServer(
+  name: string,
+  enabled: boolean
+): Promise<McpServerInfo[]> {
+  const item = PREVIEW_MCP_SERVERS.find((s) => s.name === name);
+  if (item) item.enabled = enabled;
+  return PREVIEW_MCP_SERVERS.map((s) => ({ ...s }));
+}
+
+export async function previewListPlugins(): Promise<PluginInfo[]> {
+  return PREVIEW_PLUGINS.map((p) => ({ ...p, components: [...p.components] }));
+}
+
+export async function previewTogglePlugin(
+  name: string,
+  enabled: boolean
+): Promise<PluginInfo[]> {
+  const item = PREVIEW_PLUGINS.find((p) => p.name === name);
+  if (item) item.enabled = enabled;
+  return PREVIEW_PLUGINS.map((p) => ({ ...p, components: [...p.components] }));
+}
+
+export async function previewListAgents(): Promise<AgentOption[]> {
+  return PREVIEW_AGENTS.map((a) => ({ ...a }));
+}
+
+export async function previewReadCliSettings(): Promise<CliSettingsDocument> {
+  return {
+    path: "C:\\Users\\Daniel\\.gemini\\antigravity-cli\\settings.json",
+    exists: true,
+    settings: { ...previewCliSettings },
+  };
+}
+
+export async function previewUpdateCliSettings(
+  patch: Record<string, unknown>
+): Promise<CliSettingsDocument> {
+  previewCliSettings = {
+    ...previewCliSettings,
+    ...patch,
+  };
+  return {
+    path: "C:\\Users\\Daniel\\.gemini\\antigravity-cli\\settings.json",
+    exists: true,
+    settings: { ...previewCliSettings },
+  };
 }

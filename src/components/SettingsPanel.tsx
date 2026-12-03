@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { AgyHealthStatus, UpdateStatus } from "../lib/ipc";
 import { APP_VERSION, isTauriRuntime, pickBinaryDialog } from "../lib/desktop";
+import { CliSettingsSection } from "./CliSettingsSection";
 
 interface SettingsPanelProps {
   health: AgyHealthStatus | null;
@@ -231,7 +232,10 @@ export function SettingsPanel({
           )}
         </section>
 
-        {/* Section 3: Keyboard Shortcuts */}
+        {/* Section 3: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}
+        <CliSettingsSection />
+
+        {/* Section 4: Keyboard Shortcuts */}
         <section
           className="p-4 rounded-[3px] space-y-2.5"
           style={{
@@ -251,23 +255,6 @@ export function SettingsPanel({
                 <span className="tui-kbd shrink-0">{keys}</span>
               </div>
             ))}
-          </div>
-        </section>
-
-        {/* Section 4: Reserved Phase 2 (v0.2) Panels */}
-        <section
-          className="p-4 rounded-[3px] space-y-2"
-          style={{
-            backgroundColor: "var(--bg-composer-bar)",
-            border: "1px solid var(--border-subtle)",
-          }}
-        >
-          <h2 className="m-0 text-[13px] font-semibold" style={{ color: "var(--fg-muted)" }}>
-            Paineis reservados para v0.2
-          </h2>
-          <div className="text-[12px]" style={{ color: "var(--fg-subtle)" }}>
-            MCP Servers (`agy mcp list|enable|disable`) · Plugins (`agy plugin`) · Custom Agents
-            (`agy agents`) · CLI Settings (`~/.gemini/antigravity-cli/settings.json`)
           </div>
         </section>
       </div>

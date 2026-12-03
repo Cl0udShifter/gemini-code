@@ -7,6 +7,7 @@ import {
   type Workspace,
 } from "../lib/ipc";
 import { APP_VERSION, isTauriRuntime, pickFolderDialog } from "../lib/desktop";
+import type { MainView } from "../state/useAppController";
 
 interface SidebarProps {
   open: boolean;
@@ -16,15 +17,16 @@ interface SidebarProps {
   sessions: SessionSummary[];
   activeSession: SessionState | null;
   hasPendingPermission: boolean;
-  settingsOpen: boolean;
+  activeView: MainView;
   onSelectWorkspace: (ws: Workspace) => void;
   onAddWorkspace: (path: string, label?: string) => Promise<Workspace | null>;
   onRemoveWorkspace: (workspaceId: string) => void;
   onSelectSession: (summary: SessionSummary) => void;
   onNewSession: () => void;
+  onPinSession: (conversationId: string, pinned: boolean) => void;
   onRenameSession: (conversationId: string, title: string) => void;
   onDeleteSession: (conversationId: string) => void;
-  onOpenSettings: () => void;
+  onSelectView: (view: MainView) => void;
   onCloseMobile: () => void;
 }
 
@@ -48,15 +50,16 @@ export function Sidebar({
   sessions,
   activeSession,
   hasPendingPermission,
-  settingsOpen,
+  activeView,
   onSelectWorkspace,
   onAddWorkspace,
   onRemoveWorkspace,
   onSelectSession,
   onNewSession,
+  onPinSession,
   onRenameSession,
   onDeleteSession,
-  onOpenSettings,
+  onSelectView,
   onCloseMobile,
 }: SidebarProps) {
   const [wsPopoverOpen, setWsPopoverOpen] = useState(false);
@@ -132,7 +135,8 @@ export function Sidebar({
 
   const renderSessionRow = (summary: SessionSummary) => {
     const isActive =
-      !settingsOpen && activeSession?.conversationId === summary.conversationId;
+      activeView === "session" &&
+      activeSession?.conversationId === summary.conversationId;
     const isEditing = editingSessionId === summary.conversationId;
     const isConfirmingDelete = confirmDeleteId === summary.conversationId;
     const statusTag =
@@ -236,6 +240,20 @@ export function Sidebar({
             </div>
           ) : (
             <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]">
+              <button
+                type="button"
+                onClick={() => onPinSession(summary.conversationId, !summary.pinned)}
+                className="bg-transparent border-0 p-0 cursor-pointer"
+                style={{
+                  color: summary.pinned ? "var(--accent-amber)" : "var(--fg-subtle)",
+                  fontFamily: "var(--font-tui)",
+                }}
+                title={summary.pinned ? "Desafixar sessao" : "Fixar sessao"}
+                aria-label={`${summary.pinned ? "Desafixar" : "Fixar"} sessao ${summary.title}`}
+                aria-pressed={summary.pinned}
+              >
+                [*]
+              </button>
               <button
                 type="button"
                 onClick={() => startEditingSession(summary)}
@@ -517,20 +535,51 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Reserved Phase 2 (v0.2) slot */}
+        {/* Extensions Navigation (Phase 2) */}
         <div
-          className="pt-2 px-2"
+          className="pt-2 space-y-0.5"
           style={{ borderTop: "1px solid var(--border-subtle)" }}
         >
           <div
-            className="text-[11px] font-semibold tracking-[0.04em] mb-1"
+            className="px-2 py-1 text-[11px] font-semibold tracking-[0.04em]"
             style={{ color: "var(--fg-subtle)" }}
           >
-            EXTENSIONS (v0.2)
+            EXTENSIONS
           </div>
-          <div className="text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
-            MCP · Plugins · Agents
-          </div>
+          {(
+            [
+              ["mcp", "MCP Servers", "mcp"],
+              ["plugins", "Plugins", "plg"],
+              ["agents", "Custom Agents", "agt"],
+            ] as const
+          ).map(([viewKey, label, tag]) => {
+            const active = activeView === viewKey;
+            return (
+              <button
+                key={viewKey}
+                type="button"
+                onClick={() => {
+                  onSelectView(active ? "session" : viewKey);
+                  onCloseMobile();
+                }}
+                className="w-full text-left px-2 py-1.5 rounded-[3px] flex items-center justify-between text-[12.5px] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? "var(--bg-input)" : "transparent",
+                  border: "none",
+                  borderLeft: active
+                    ? "2px solid var(--accent-amber)"
+                    : "2px solid transparent",
+                  color: active ? "var(--fg-primary)" : "var(--fg-muted)",
+                  fontFamily: "var(--font-tui)",
+                }}
+              >
+                <span>{label}</span>
+                <span className="text-[11px]" style={{ color: "var(--fg-subtle)" }}>
+                  [{tag}]
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -558,12 +607,12 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => {
-            onOpenSettings();
+            onSelectView(activeView === "settings" ? "session" : "settings");
             onCloseMobile();
           }}
           className="bg-transparent border-0 p-0 text-[11.5px] cursor-pointer shrink-0"
           style={{
-            color: settingsOpen ? "var(--accent-amber)" : "var(--fg-secondary)",
+            color: activeView === "settings" ? "var(--accent-amber)" : "var(--fg-secondary)",
             fontFamily: "var(--font-tui)",
           }}
         >

@@ -1,11 +1,13 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { SessionState } from "../lib/ipc";
+import type { ComposerDraftInsert } from "../state/useAppController";
 import { isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
 
 interface ComposerBarProps {
   session: SessionState | null;
   disabled: boolean;
   hasPendingPermission: boolean;
+  draftInsert: ComposerDraftInsert | null;
   onSend: (text: string, attachments: string[]) => Promise<void>;
   onCancel: () => void;
 }
@@ -22,6 +24,7 @@ export function ComposerBar({
   session,
   disabled,
   hasPendingPermission,
+  draftInsert,
   onSend,
   onCancel,
 }: ComposerBarProps) {
@@ -29,6 +32,16 @@ export function ComposerBar({
   const [attachments, setAttachments] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastInsertIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!draftInsert || draftInsert.id === lastInsertIdRef.current) return;
+    lastInsertIdRef.current = draftInsert.id;
+    setText((prev) =>
+      prev.trim().length === 0 ? draftInsert.text : `${draftInsert.text}${prev}`
+    );
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [draftInsert]);
 
   const isRunning = session?.status === "running";
   const showSlashMenu = text.startsWith("/") && !text.includes(" ") && !text.includes("\n");

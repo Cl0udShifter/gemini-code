@@ -9,6 +9,8 @@ import {
   type Workspace,
 } from "../lib/ipc";
 
+import type { MainView } from "../state/useAppController";
+
 export interface PaletteCommand {
   id: string;
   group: string;
@@ -22,34 +24,38 @@ interface CommandPaletteProps {
   open: boolean;
   workspaces: Workspace[];
   sessions: SessionSummary[];
+  activeSessionSummary: SessionSummary | null;
   models: ModelOption[];
   onClose: () => void;
   onNewSession: () => void;
   onSelectSession: (summary: SessionSummary) => void;
+  onPinActiveSession: () => void;
   onSelectWorkspace: (workspace: Workspace) => void;
   onSelectModel: (modelId: string) => void;
   onSelectEffort: (effort: EffortLevel) => void;
   onSelectMode: (mode: ExecutionMode) => void;
   onToggleSidebar: () => void;
   onToggleStderr: () => void;
-  onOpenSettings: () => void;
+  onSelectView: (view: MainView) => void;
 }
 
 export function CommandPalette({
   open,
   workspaces,
   sessions,
+  activeSessionSummary,
   models,
   onClose,
   onNewSession,
   onSelectSession,
+  onPinActiveSession,
   onSelectWorkspace,
   onSelectModel,
   onSelectEffort,
   onSelectMode,
   onToggleSidebar,
   onToggleStderr,
-  onOpenSettings,
+  onSelectView,
 }: CommandPaletteProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +71,19 @@ export function CommandPalette({
         shortcut: "Ctrl+N",
         run: onNewSession,
       },
+      ...(activeSessionSummary
+        ? [
+            {
+              id: "action-pin-session",
+              group: "Acoes",
+              label: activeSessionSummary.pinned
+                ? "Desafixar sessao ativa"
+                : "Fixar sessao ativa",
+              detail: activeSessionSummary.title,
+              run: onPinActiveSession,
+            },
+          ]
+        : []),
       {
         id: "action-toggle-sidebar",
         group: "Acoes",
@@ -80,10 +99,31 @@ export function CommandPalette({
         run: onToggleStderr,
       },
       {
+        id: "view-mcp",
+        group: "Extensoes",
+        label: "Abrir MCP Servers",
+        detail: "agy mcp list|enable|disable",
+        run: () => onSelectView("mcp"),
+      },
+      {
+        id: "view-plugins",
+        group: "Extensoes",
+        label: "Abrir Plugins",
+        detail: "agy plugin list|enable|disable",
+        run: () => onSelectView("plugins"),
+      },
+      {
+        id: "view-agents",
+        group: "Extensoes",
+        label: "Abrir Custom Agents",
+        detail: "agy agents",
+        run: () => onSelectView("agents"),
+      },
+      {
         id: "action-settings",
         group: "Acoes",
-        label: "Abrir Settings e Updater",
-        run: onOpenSettings,
+        label: "Abrir Settings, CLI Settings e Updater",
+        run: () => onSelectView("settings"),
       },
     ];
 
@@ -138,13 +178,15 @@ export function CommandPalette({
 
     return base;
   }, [
+    activeSessionSummary,
     models,
     onNewSession,
-    onOpenSettings,
+    onPinActiveSession,
     onSelectEffort,
     onSelectMode,
     onSelectModel,
     onSelectSession,
+    onSelectView,
     onSelectWorkspace,
     onToggleSidebar,
     onToggleStderr,

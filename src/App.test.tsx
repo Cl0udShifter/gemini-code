@@ -142,4 +142,80 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
 
     expect(container.textContent).not.toContain("Sessao renomeada");
   });
+
+  it("navigates MCP, Plugins, Agents (insert into composer), CLI Settings, and Pin session", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const pinBtn = container.querySelector(
+      'button[aria-label*="Desafixar sessao"], button[aria-label*="Fixar sessao"]'
+    ) as HTMLButtonElement | null;
+    expect(pinBtn).toBeTruthy();
+    await act(async () => {
+      pinBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const mcpBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("MCP Servers")
+    );
+    expect(mcpBtn).toBeTruthy();
+    await act(async () => {
+      mcpBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.textContent).toContain("MCP Servers · agy mcp");
+    expect(container.textContent).toContain("context7");
+
+    const disableBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Disable"
+    );
+    await act(async () => {
+      disableBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.textContent).toContain("Alteracao salva no agy");
+
+    const pluginsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Plugins")
+    );
+    await act(async () => {
+      pluginsBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.textContent).toContain("web-design-craft");
+
+    const agentsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Custom Agents")
+    );
+    await act(async () => {
+      agentsBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.textContent).toContain("Rust Core Auditor");
+
+    const insertBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Inserir no composer")
+    );
+    await act(async () => {
+      insertBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
+    expect(textarea?.value).toContain("@rust-auditor ");
+
+    const cfgBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "[cfg]"
+    );
+    await act(async () => {
+      cfgBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.textContent).toContain("CLI Settings (agy)");
+    expect(container.textContent).toContain("trustedWorkspaces");
+  });
 });
