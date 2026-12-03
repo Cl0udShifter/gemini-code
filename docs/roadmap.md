@@ -79,7 +79,7 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
 ---
 
 ## Milestone 5: Polimento Windows, Seguranca e Performance (v0.8+)
-- [ ] **Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)**: garantir limpeza automatica de 100% da arvore `agy` + servidores MCP caso o app seja encerrado abruptamente pelo Gerenciador de Tarefas
+- [x] **Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)**: garantir limpeza automatica de 100% da arvore `agy` + servidores MCP caso o app seja encerrado abruptamente pelo Gerenciador de Tarefas
 - [ ] **System Tray opcional**: minimizar para a bandeja do Windows com badge visual quando houver permissao pendente ou turno concluido
 - [ ] **Personalizacao de aparencia**: selecao de temas TUI (Warm Charcoal, High Contrast, Light Parchment), ajuste de tamanho de fonte e largura maxima da conversa
 - [ ] **Atualizacao assistida do `agy` CLI**: detectar nova versao do binario `agy` e oferecer botao explicito para executar `agy update` + exibir changelog (`agy changelog`)

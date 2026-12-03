@@ -1,5 +1,7 @@
 pub mod protocol;
 pub mod session_manager;
+#[cfg(windows)]
+pub mod win_process;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

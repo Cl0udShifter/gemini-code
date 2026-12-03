@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -7,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(not(windows))]
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
@@ -18,7 +20,31 @@ use crate::agy::protocol::{
     extract_token_usage, parse_acp_line, parse_permission_request, translate_session_update,
     AcpInbound, ParsedPermissionRequest,
 };
-use crate::agy::{classify_stderr, hidden_command, resolve_binary_path};
+#[cfg(windows)]
+use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
+#[cfg(not(windows))]
+use crate::agy::hidden_command;
+use crate::agy::{classify_stderr, resolve_binary_path};
+
+#[cfg(windows)]
+type AcpStdin = tokio::fs::File;
+#[cfg(not(windows))]
+type AcpStdin = ChildStdin;
+
+#[cfg(windows)]
+type AcpStdout = tokio::fs::File;
+#[cfg(not(windows))]
+type AcpStdout = ChildStdout;
+
+#[cfg(windows)]
+type AcpStderr = tokio::fs::File;
+#[cfg(not(windows))]
+type AcpStderr = ChildStderr;
+
+#[cfg(windows)]
+type AcpChild = HiddenChildHandle;
+#[cfg(not(windows))]
+type AcpChild = Child;
 use crate::core::{
     now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, PermissionDecision, SessionErrorEvent,
     SessionState, SessionStatus, StderrLineEvent, TokenUsage, TurnCompleteEvent,
@@ -53,8 +79,8 @@ struct AcpWorker {
     workspace_key: String,
     alive: AtomicBool,
     next_rpc_id: AtomicU64,
-    stdin: Mutex<Option<ChildStdin>>,
-    child: Mutex<Child>,
+    stdin: Mutex<Option<AcpStdin>>,
+    child: Mutex<AcpChild>,
     pending_rpcs: Mutex<HashMap<String, oneshot::Sender<Result<Value, AppError>>>>,
     /// Maps ACP `sessionId` -> logical `ActiveSession` so updates and permissions route cleanly.
     sessions_by_acp_id: RwLock<HashMap<String, Arc<ActiveSession>>>,
@@ -124,7 +150,14 @@ impl AcpWorker {
     async fn kill(&self) {
         self.alive.store(false, Ordering::Relaxed);
         *self.stdin.lock().await = None;
-        let _ = self.child.lock().await.kill().await;
+        #[cfg(windows)]
+        {
+            self.child.lock().await.kill();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = self.child.lock().await.kill().await;
+        }
     }
 }
 
@@ -179,31 +212,41 @@ impl SessionManager {
             )
         })?;
 
-        let mut cmd = hidden_command(&binary);
-        cmd.args(["acp", "--stdio"])
-            .current_dir(ws_path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        #[cfg(windows)]
+        let (child, stdin, stdout, stderr) = {
+            let spawned = spawn_hidden_acp(&binary, &["acp", "--stdio"], Path::new(ws_path))?;
+            (spawned.child, spawned.stdin, spawned.stdout, spawned.stderr)
+        };
 
-        let mut child = cmd.spawn().map_err(|err| {
-            AppError::with_details(
-                ErrorCode::AgyProcessCrashed,
-                "Failed to spawn hidden agy acp process",
-                err.to_string(),
-            )
-        })?;
+        #[cfg(not(windows))]
+        let (child, stdin, stdout, stderr) = {
+            let mut cmd = hidden_command(&binary);
+            cmd.args(["acp", "--stdio"])
+                .current_dir(ws_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
 
-        let stdin = child.stdin.take().ok_or_else(|| {
-            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdin")
-        })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdout")
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stderr")
-        })?;
+            let mut child = cmd.spawn().map_err(|err| {
+                AppError::with_details(
+                    ErrorCode::AgyProcessCrashed,
+                    "Failed to spawn hidden agy acp process",
+                    err.to_string(),
+                )
+            })?;
+
+            let stdin = child.stdin.take().ok_or_else(|| {
+                AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdin")
+            })?;
+            let stdout = child.stdout.take().ok_or_else(|| {
+                AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdout")
+            })?;
+            let stderr = child.stderr.take().ok_or_else(|| {
+                AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stderr")
+            })?;
+            (child, stdin, stdout, stderr)
+        };
 
         let worker = Arc::new(AcpWorker {
             workspace_key: key.clone(),
@@ -678,7 +721,7 @@ async fn resolve_target_session(
 
 fn spawn_stdout_reader_with_pipe(
     worker: Arc<AcpWorker>,
-    stdout: ChildStdout,
+    stdout: AcpStdout,
     sink: Arc<dyn EventSink>,
 ) {
     tokio::spawn(async move {
@@ -777,7 +820,7 @@ fn spawn_stdout_reader_with_pipe(
 
 fn spawn_stderr_reader(
     worker: Arc<AcpWorker>,
-    stderr: ChildStderr,
+    stderr: AcpStderr,
     sink: Arc<dyn EventSink>,
 ) {
     tokio::spawn(async move {
