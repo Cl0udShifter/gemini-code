@@ -231,12 +231,18 @@ export function App() {
           ) : ctrl.activeView === "mcp" ? (
             <McpServersView
               hasActiveSession={Boolean(ctrl.session)}
+              needsRestartNotice={ctrl.needsSessionRestart}
+              onConfigToggled={(name) => ctrl.recordConfigToggle(`mcp:${name}`)}
+              onDismissRestartNotice={ctrl.dismissRestartNotice}
               onClose={() => ctrl.setActiveView("session")}
               onRestartSession={() => void ctrl.handleRestartSession()}
             />
           ) : ctrl.activeView === "plugins" ? (
             <PluginsView
               hasActiveSession={Boolean(ctrl.session)}
+              needsRestartNotice={ctrl.needsSessionRestart}
+              onConfigToggled={(name) => ctrl.recordConfigToggle(`plugin:${name}`)}
+              onDismissRestartNotice={ctrl.dismissRestartNotice}
               onClose={() => ctrl.setActiveView("session")}
               onRestartSession={() => void ctrl.handleRestartSession()}
             />

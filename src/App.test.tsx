@@ -341,4 +341,61 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     });
     expect(container.textContent).not.toContain("Model Usage · agy usage");
   });
+
+  it("persists restart notice across navigation and clears it when toggle is reverted", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const openMcp = () =>
+      Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("MCP Servers")
+      ) as HTMLButtonElement | undefined;
+
+    await act(async () => {
+      openMcp()?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(container.textContent).toContain("MCP Servers · agy mcp");
+    expect(container.textContent).not.toContain("Alteracao salva no agy.");
+
+    // 1. Toggle first MCP server -> notice appears
+    const toggleBtn = () =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent === "Enable" || b.textContent === "Disable"
+      ) as HTMLButtonElement | undefined;
+    expect(toggleBtn()).toBeTruthy();
+
+    await act(async () => {
+      toggleBtn()?.click();
+      await new Promise((r) => setTimeout(r, 180));
+    });
+    expect(container.textContent).toContain("Alteracao salva no agy.");
+
+    // 2. Navigate away to session view and come back -> notice MUST persist
+    const backBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Voltar")
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      backBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).not.toContain("MCP Servers · agy mcp");
+
+    await act(async () => {
+      openMcp()?.click();
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(container.textContent).toContain("Alteracao salva no agy.");
+
+    // 3. Toggle the same MCP server back to original state -> notice disappears
+    await act(async () => {
+      toggleBtn()?.click();
+      await new Promise((r) => setTimeout(r, 180));
+    });
+    expect(container.textContent).not.toContain("Alteracao salva no agy.");
+  });
 });

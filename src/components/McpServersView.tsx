@@ -9,12 +9,18 @@ import { describeError, normalizeUnknownError } from "../lib/errors";
 
 interface McpServersViewProps {
   hasActiveSession: boolean;
+  needsRestartNotice: boolean;
+  onConfigToggled: (serverName: string) => void;
+  onDismissRestartNotice: () => void;
   onClose: () => void;
   onRestartSession: () => void;
 }
 
 export function McpServersView({
   hasActiveSession,
+  needsRestartNotice,
+  onConfigToggled,
+  onDismissRestartNotice,
   onClose,
   onRestartSession,
 }: McpServersViewProps) {
@@ -23,7 +29,6 @@ export function McpServersView({
   const [busyName, setBusyName] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<ErrorPayload | null>(null);
-  const [needsRestartNotice, setNeedsRestartNotice] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,7 +53,7 @@ export function McpServersView({
     try {
       const updated = await toggleMcpServer(server.name, !server.enabled);
       setServers(updated);
-      setNeedsRestartNotice(true);
+      onConfigToggled(server.name);
     } catch (err) {
       setError(normalizeUnknownError(err));
     } finally {
@@ -119,7 +124,6 @@ export function McpServersView({
                 <button
                   type="button"
                   onClick={() => {
-                    setNeedsRestartNotice(false);
                     onRestartSession();
                     onClose();
                   }}
@@ -130,7 +134,7 @@ export function McpServersView({
               ) : null}
               <button
                 type="button"
-                onClick={() => setNeedsRestartNotice(false)}
+                onClick={onDismissRestartNotice}
                 className="tui-btn tui-btn-ghost !h-[26px] !px-2 !text-[11px]"
                 aria-label="Dispensar aviso"
               >

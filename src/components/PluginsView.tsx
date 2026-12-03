@@ -9,12 +9,18 @@ import { describeError, normalizeUnknownError } from "../lib/errors";
 
 interface PluginsViewProps {
   hasActiveSession: boolean;
+  needsRestartNotice: boolean;
+  onConfigToggled: (pluginName: string) => void;
+  onDismissRestartNotice: () => void;
   onClose: () => void;
   onRestartSession: () => void;
 }
 
 export function PluginsView({
   hasActiveSession,
+  needsRestartNotice,
+  onConfigToggled,
+  onDismissRestartNotice,
   onClose,
   onRestartSession,
 }: PluginsViewProps) {
@@ -23,7 +29,6 @@ export function PluginsView({
   const [busyName, setBusyName] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<ErrorPayload | null>(null);
-  const [needsRestartNotice, setNeedsRestartNotice] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,7 +53,7 @@ export function PluginsView({
     try {
       const updated = await togglePlugin(plugin.name, !plugin.enabled);
       setPlugins(updated);
-      setNeedsRestartNotice(true);
+      onConfigToggled(plugin.name);
     } catch (err) {
       setError(normalizeUnknownError(err));
     } finally {
@@ -119,7 +124,6 @@ export function PluginsView({
                 <button
                   type="button"
                   onClick={() => {
-                    setNeedsRestartNotice(false);
                     onRestartSession();
                     onClose();
                   }}
@@ -130,7 +134,7 @@ export function PluginsView({
               ) : null}
               <button
                 type="button"
-                onClick={() => setNeedsRestartNotice(false)}
+                onClick={onDismissRestartNotice}
                 className="tui-btn tui-btn-ghost !h-[26px] !px-2 !text-[11px]"
                 aria-label="Dispensar aviso"
               >

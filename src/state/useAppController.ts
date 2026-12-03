@@ -113,6 +113,8 @@ export function useAppController() {
   const [activeView, setActiveView] = useState<MainView>("session");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [composerInsert, setComposerInsert] = useState<ComposerDraftInsert | null>(null);
+  const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
+  const [restartNoticeDismissed, setRestartNoticeDismissed] = useState(false);
 
   const settingsOpen = activeView === "settings";
   const setSettingsOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -739,8 +741,32 @@ export function useAppController() {
     ]
   );
 
+  const recordConfigToggle = useCallback((changeKey: string) => {
+    setPendingRestartKeys((prev) => {
+      const exists = prev.includes(changeKey);
+      const next = exists
+        ? prev.filter((k) => k !== changeKey)
+        : [...prev, changeKey];
+      if (!exists) {
+        setRestartNoticeDismissed(false);
+      } else if (next.length === 0) {
+        setRestartNoticeDismissed(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const dismissRestartNotice = useCallback(() => {
+    setRestartNoticeDismissed(true);
+  }, []);
+
+  const needsSessionRestart =
+    pendingRestartKeys.length > 0 && !restartNoticeDismissed;
+
   const handleRestartSession = useCallback(async () => {
     if (!activeWorkspace) return;
+    setPendingRestartKeys([]);
+    setRestartNoticeDismissed(false);
     await openSessionForWorkspace(activeWorkspace.path, {
       conversationId: session?.conversationId,
       model: session?.model ?? models[0]?.id,
@@ -1010,6 +1036,9 @@ export function useAppController() {
     settingsOpen,
     paletteOpen,
     composerInsert,
+    needsSessionRestart,
+    recordConfigToggle,
+    dismissRestartNotice,
     setStderrOpen,
     setActiveView,
     setSettingsOpen,
