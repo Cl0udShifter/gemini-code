@@ -1,7 +1,12 @@
 import { useState, type FormEvent } from "react";
-import type { AgyHealthStatus, UpdateStatus } from "../lib/ipc";
+import type {
+  AgyHealthStatus,
+  NotificationPreferences,
+  UpdateStatus,
+} from "../lib/ipc";
 import { APP_VERSION, isTauriRuntime, pickBinaryDialog } from "../lib/desktop";
 import { CliSettingsSection } from "./CliSettingsSection";
+import { NotificationsSettingsSection } from "./NotificationsSettingsSection";
 
 interface SettingsPanelProps {
   health: AgyHealthStatus | null;
@@ -10,11 +15,15 @@ interface SettingsPanelProps {
   updateStatus: UpdateStatus | null;
   checkingUpdate: boolean;
   installingUpdate: boolean;
+  notificationPrefs: NotificationPreferences | null;
+  savingNotificationPrefs: boolean;
   onClose: () => void;
   onSaveBinaryPath: (path: string) => void;
   onRecheckHealth: () => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
+  onUpdateNotificationPrefs: (next: NotificationPreferences) => Promise<void>;
+  onSendTestNotification: () => Promise<void>;
 }
 
 const SHORTCUTS = [
@@ -36,11 +45,15 @@ export function SettingsPanel({
   updateStatus,
   checkingUpdate,
   installingUpdate,
+  notificationPrefs,
+  savingNotificationPrefs,
   onClose,
   onSaveBinaryPath,
   onRecheckHealth,
   onCheckUpdate,
   onInstallUpdate,
+  onUpdateNotificationPrefs,
+  onSendTestNotification,
 }: SettingsPanelProps) {
   const [pathValue, setPathValue] = useState(binaryOverride);
 
@@ -232,7 +245,15 @@ export function SettingsPanel({
           )}
         </section>
 
-        {/* Section 3: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}
+        {/* Section 3: Native Windows Notifications */}
+        <NotificationsSettingsSection
+          preferences={notificationPrefs}
+          saving={savingNotificationPrefs}
+          onUpdate={onUpdateNotificationPrefs}
+          onSendTest={onSendTestNotification}
+        />
+
+        {/* Section 4: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}
         <CliSettingsSection />
 
         {/* Section 4: Keyboard Shortcuts */}

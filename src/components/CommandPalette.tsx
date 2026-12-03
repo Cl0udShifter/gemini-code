@@ -26,12 +26,15 @@ interface CommandPaletteProps {
   sessions: SessionSummary[];
   activeSessionSummary: SessionSummary | null;
   models: ModelOption[];
+  notificationsEnabled: boolean;
   onClose: () => void;
   onNewSession: () => void;
   onSelectSession: (summary: SessionSummary) => void;
   onPinActiveSession: () => void;
   onOpenContext: () => void;
   onCompactSession: () => void;
+  onToggleNotifications: () => void;
+  onSendTestNotification: () => void;
   onSelectWorkspace: (workspace: Workspace) => void;
   onSelectModel: (modelId: string) => void;
   onSelectEffort: (effort: EffortLevel) => void;
@@ -47,12 +50,15 @@ export function CommandPalette({
   sessions,
   activeSessionSummary,
   models,
+  notificationsEnabled,
   onClose,
   onNewSession,
   onSelectSession,
   onPinActiveSession,
   onOpenContext,
   onCompactSession,
+  onToggleNotifications,
+  onSendTestNotification,
   onSelectWorkspace,
   onSelectModel,
   onSelectEffort,
@@ -143,6 +149,20 @@ export function CommandPalette({
         run: () => onSelectView("agents"),
       },
       {
+        id: "action-toggle-notifications",
+        group: "Acoes",
+        label: notificationsEnabled
+          ? "Silenciar notificacoes do Windows"
+          : "Ativar notificacoes do Windows",
+        run: onToggleNotifications,
+      },
+      {
+        id: "action-test-notification",
+        group: "Acoes",
+        label: "Enviar notificacao de teste (Windows)",
+        run: onSendTestNotification,
+      },
+      {
         id: "action-settings",
         group: "Acoes",
         label: "Abrir Settings, CLI Settings e Updater",
@@ -205,6 +225,7 @@ export function CommandPalette({
   }, [
     activeSessionSummary,
     models,
+    notificationsEnabled,
     onCompactSession,
     onNewSession,
     onOpenContext,
@@ -215,6 +236,8 @@ export function CommandPalette({
     onSelectSession,
     onSelectView,
     onSelectWorkspace,
+    onSendTestNotification,
+    onToggleNotifications,
     onToggleSidebar,
     onToggleStderr,
     sessions,

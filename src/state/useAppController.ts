@@ -8,6 +8,7 @@ import {
   deleteSession,
   EXECUTION_MODES,
   getModelUsageOverview,
+  getNotificationPreferences,
   getSessionContext,
   getSessionHistory,
   getUiPreference,
@@ -20,6 +21,8 @@ import {
   renameSession,
   respondPermission,
   sendPrompt,
+  sendTestNotification,
+  setNotificationPreferences,
   setUiPreference,
   startSession,
   subscribeCoreEvents,
@@ -31,6 +34,7 @@ import {
   type ExecutionMode,
   type ModelOption,
   type ModelUsageOverview,
+  type NotificationPreferences,
   type PermissionDecision,
   type SessionContextStatus,
   type SessionState,
@@ -115,6 +119,10 @@ export function useAppController() {
 
   const [usageOverview, setUsageOverview] = useState<ModelUsageOverview | null>(null);
   const [loadingUsage, setLoadingUsage] = useState(false);
+
+  const [notificationPrefs, setNotificationPrefs] =
+    useState<NotificationPreferences | null>(null);
+  const [savingNotificationPrefs, setSavingNotificationPrefs] = useState(false);
 
   const [contextStatus, setContextStatus] = useState<SessionContextStatus | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -511,6 +519,10 @@ export function useAppController() {
           // Passive cached quota read (5-min SQLite cache; zero background polling)
           void getModelUsageOverview(false)
             .then(setUsageOverview)
+            .catch(() => undefined);
+
+          void getNotificationPreferences()
+            .then(setNotificationPrefs)
             .catch(() => undefined);
 
           if (primaryWs) {
@@ -1174,6 +1186,37 @@ export function useAppController() {
     setUnreadStderrWarnings(0);
   }, []);
 
+  const handleUpdateNotificationPrefs = useCallback(
+    async (next: NotificationPreferences) => {
+      setSavingNotificationPrefs(true);
+      try {
+        const saved = await setNotificationPreferences(next);
+        setNotificationPrefs(saved);
+      } finally {
+        setSavingNotificationPrefs(false);
+      }
+    },
+    []
+  );
+
+  const handleToggleNotifications = useCallback(async () => {
+    const base: NotificationPreferences = notificationPrefs ?? {
+      enabled: true,
+      notifyOnPermission: true,
+      notifyOnLongTurn: true,
+      longTurnThresholdMs: 15_000,
+    };
+    try {
+      await handleUpdateNotificationPrefs({ ...base, enabled: !base.enabled });
+    } catch (err) {
+      setGlobalError(normalizeUnknownError(err));
+    }
+  }, [handleUpdateNotificationPrefs, notificationPrefs]);
+
+  const handleSendTestNotification = useCallback(async () => {
+    await sendTestNotification();
+  }, []);
+
   return {
     booting,
     checkingHealth,
@@ -1199,6 +1242,8 @@ export function useAppController() {
     installingUpdate,
     usageOverview,
     loadingUsage,
+    notificationPrefs,
+    savingNotificationPrefs,
     contextStatus,
     contextPopoverOpen,
     compacting,
@@ -1240,6 +1285,9 @@ export function useAppController() {
     handleCycleMode,
     handleCheckUpdate,
     handleInstallUpdate,
+    handleUpdateNotificationPrefs,
+    handleToggleNotifications,
+    handleSendTestNotification,
     loadUsageOverview,
     clearStderr,
   };

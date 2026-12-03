@@ -224,11 +224,15 @@ export function App() {
               updateStatus={ctrl.updateStatus}
               checkingUpdate={ctrl.checkingUpdate}
               installingUpdate={ctrl.installingUpdate}
+              notificationPrefs={ctrl.notificationPrefs}
+              savingNotificationPrefs={ctrl.savingNotificationPrefs}
               onClose={() => ctrl.setActiveView("session")}
               onSaveBinaryPath={(path) => void ctrl.saveBinaryOverride(path)}
               onRecheckHealth={() => void ctrl.recheckHealth()}
               onCheckUpdate={() => void ctrl.handleCheckUpdate()}
               onInstallUpdate={() => void ctrl.handleInstallUpdate()}
+              onUpdateNotificationPrefs={ctrl.handleUpdateNotificationPrefs}
+              onSendTestNotification={ctrl.handleSendTestNotification}
             />
           ) : ctrl.activeView === "usage" ? (
             <ModelUsageView
@@ -343,6 +347,7 @@ export function App() {
         sessions={ctrl.sessions}
         activeSessionSummary={activeSessionSummary}
         models={ctrl.models}
+        notificationsEnabled={ctrl.notificationPrefs?.enabled ?? true}
         onClose={() => ctrl.setPaletteOpen(false)}
         onNewSession={() => void ctrl.handleNewSession()}
         onSelectSession={(s) => void ctrl.handleSelectSession(s)}
@@ -362,6 +367,8 @@ export function App() {
           ctrl.setActiveView("session");
           void ctrl.handleCompactSession();
         }}
+        onToggleNotifications={() => void ctrl.handleToggleNotifications()}
+        onSendTestNotification={() => void ctrl.handleSendTestNotification()}
         onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
         onSelectModel={(model) => void ctrl.handleUpdateOptions({ model })}
         onSelectEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}

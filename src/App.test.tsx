@@ -560,4 +560,59 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
 
     expect(container.textContent).toContain("Sessao retomada sem historico reproduzivel no agy.");
   });
+
+  it("configures Windows notification preferences, threshold presets, and test toast in Settings", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const cfgBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "[cfg]"
+    ) as HTMLButtonElement | undefined;
+    expect(cfgBtn).toBeTruthy();
+
+    await act(async () => {
+      cfgBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    expect(container.textContent).toContain("Notificacoes (Windows)");
+    expect(container.textContent).toContain("TEMPO MINIMO DO TURNO");
+
+    const preset30 = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "30s"
+    ) as HTMLButtonElement | undefined;
+    expect(preset30).toBeTruthy();
+
+    await act(async () => {
+      preset30?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(preset30?.getAttribute("aria-pressed")).toBe("true");
+
+    const testBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Testar notificacao")
+    ) as HTMLButtonElement | undefined;
+    expect(testBtn).toBeTruthy();
+
+    await act(async () => {
+      testBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).toContain("Toast enviado");
+
+    const masterSwitch = container.querySelector(
+      'button[role="switch"][aria-label="Ativar notificacoes nativas"]'
+    ) as HTMLButtonElement | null;
+    expect(masterSwitch?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      masterSwitch?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(masterSwitch?.getAttribute("aria-checked")).toBe("false");
+  });
 });
