@@ -44,21 +44,31 @@ pub fn resolve_binary_path(override_path: Option<&str>) -> Option<PathBuf> {
         }
     }
 
-    let path_var = std::env::var_os("PATH")?;
-    let candidates = if cfg!(windows) {
-        &["agy.exe", "agy.cmd", "agy.bat"][..]
-    } else {
-        &["agy"][..]
-    };
+    if let Some(path_var) = std::env::var_os("PATH") {
+        let candidates = if cfg!(windows) {
+            &["agy.exe", "agy.cmd", "agy.bat"][..]
+        } else {
+            &["agy"][..]
+        };
 
-    for dir in std::env::split_paths(&path_var) {
-        for name in candidates {
-            let full = dir.join(name);
-            if full.is_file() {
-                return Some(full);
+        for dir in std::env::split_paths(&path_var) {
+            for name in candidates {
+                let full = dir.join(name);
+                if full.is_file() {
+                    return Some(full);
+                }
             }
         }
     }
+
+    #[cfg(windows)]
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let fallback = PathBuf::from(local_app_data).join("agy").join("bin").join("agy.exe");
+        if fallback.is_file() {
+            return Some(fallback);
+        }
+    }
+
     None
 }
 

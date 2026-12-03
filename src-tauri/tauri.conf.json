@@ -39,7 +39,7 @@
       "endpoints": [
         "https://github.com/Cl0udShifter/gemini-code/releases/latest/download/latest.json"
       ],
-      "pubkey": "REPLACE_WITH_MINISIGN_PUBLIC_KEY"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU4MDk3MEI4MTBCNDg3Q0IKUldUTGg3UVF1SEFKV0x2VnRYK2tVemg5WU56NzlzdlFLc1BPYjZkVFpnUVZrSFRudDZLcXpTaGUK"
     }
   }
 }
