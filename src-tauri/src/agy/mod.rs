@@ -19,7 +19,11 @@ use crate::error::{AppError, ErrorCode};
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Builds a hidden `agy` subprocess command that never spawns a console window on Windows.
+#[cfg(windows)]
+pub const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+/// Builds a hidden `agy` subprocess command for long-lived `agy acp --stdio` workers
+/// (uses `CREATE_NO_WINDOW` so child MCP processes inherit the headless console).
 pub fn hidden_command(binary: &PathBuf) -> Command {
     let mut cmd = Command::new(binary);
     cmd.stdin(Stdio::null())
@@ -30,6 +34,22 @@ pub fn hidden_command(binary: &PathBuf) -> Command {
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Builds a detached `agy` command for short-lived CLI subcommands (`--version`, `models`,
+/// `mcp`, `plugin`, `agents`, `conversations`) so Windows never spawns `conhost.exe` at all.
+pub fn hidden_cli_command(binary: &PathBuf) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb");
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(DETACHED_PROCESS);
     }
     cmd
 }
@@ -108,7 +128,7 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
         };
     };
 
-    let version_out = hidden_command(&binary).arg("--version").output().await;
+    let version_out = hidden_cli_command(&binary).arg("--version").output().await;
     let version = match version_out {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -144,7 +164,7 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
         }
     };
 
-    let acp_supported = hidden_command(&binary)
+    let acp_supported = hidden_cli_command(&binary)
         .args(["acp", "--help"])
         .output()
         .await
@@ -178,7 +198,7 @@ pub async fn list_models(override_path: Option<&str>) -> Result<Vec<ModelOption>
         )
     })?;
 
-    let output = hidden_command(&binary).arg("models").output().await?;
+    let output = hidden_cli_command(&binary).arg("models").output().await?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
         let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
@@ -203,7 +223,7 @@ pub async fn list_conversations(
         )
     })?;
 
-    let output = hidden_command(&binary)
+    let output = hidden_cli_command(&binary)
         .args(["conversations", "list", "--limit", "0", "--sort", "age"])
         .output()
         .await?;
@@ -229,7 +249,7 @@ pub async fn list_mcp_servers(override_path: Option<&str>) -> Result<Vec<McpServ
         )
     })?;
 
-    let output = hidden_command(&binary).args(["mcp", "list"]).output().await?;
+    let output = hidden_cli_command(&binary).args(["mcp", "list"]).output().await?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
         let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
@@ -265,7 +285,7 @@ pub async fn toggle_mcp_server(
     })?;
 
     let action = if enabled { "enable" } else { "disable" };
-    let output = hidden_command(&binary)
+    let output = hidden_cli_command(&binary)
         .args(["mcp", action, trimmed])
         .output()
         .await?;
@@ -290,7 +310,7 @@ pub async fn list_plugins(override_path: Option<&str>) -> Result<Vec<PluginInfo>
         )
     })?;
 
-    let output = hidden_command(&binary)
+    let output = hidden_cli_command(&binary)
         .args(["plugin", "list"])
         .output()
         .await?;
@@ -329,7 +349,7 @@ pub async fn toggle_plugin(
     })?;
 
     let action = if enabled { "enable" } else { "disable" };
-    let output = hidden_command(&binary)
+    let output = hidden_cli_command(&binary)
         .args(["plugin", action, trimmed])
         .output()
         .await?;
@@ -354,7 +374,7 @@ pub async fn list_agents(override_path: Option<&str>) -> Result<Vec<AgentOption>
         )
     })?;
 
-    let output = hidden_command(&binary).arg("agents").output().await?;
+    let output = hidden_cli_command(&binary).arg("agents").output().await?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
         let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
@@ -492,6 +512,13 @@ mod tests {
     #[test]
     fn returns_none_for_unrecognized_stderr() {
         assert_eq!(classify_stderr("transient warning"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uses_expected_windows_process_creation_flags() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+        assert_eq!(DETACHED_PROCESS, 0x0000_0008);
     }
 
     #[test]
