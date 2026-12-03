@@ -99,6 +99,13 @@ export function CommandPalette({
         run: onToggleStderr,
       },
       {
+        id: "view-usage",
+        group: "Extensoes",
+        label: "Abrir Model Usage (5h e semanal)",
+        detail: "agy usage --json + ledger local",
+        run: () => onSelectView("usage"),
+      },
+      {
         id: "view-mcp",
         group: "Extensoes",
         label: "Abrir MCP Servers",

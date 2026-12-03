@@ -548,6 +548,7 @@ export function Sidebar({
           </div>
           {(
             [
+              ["usage", "Model Usage", "usg"],
               ["mcp", "MCP Servers", "mcp"],
               ["plugins", "Plugins", "plg"],
               ["agents", "Custom Agents", "agt"],

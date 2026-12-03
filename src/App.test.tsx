@@ -298,4 +298,47 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(reopenedTrigger?.textContent).toContain("Gemini 2.5 Flash");
     expect(container.textContent).not.toContain("default-model");
   });
+
+  it("opens Model Usage panel from Statusline and displays 5h/weekly quotas and local ledger", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const usageTrigger = container.querySelector(
+      'button[aria-label="Abrir painel de Model Usage"]'
+    ) as HTMLButtonElement | null;
+    expect(usageTrigger).toBeTruthy();
+
+    await act(async () => {
+      usageTrigger?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    expect(container.textContent).toContain("Model Usage · agy usage");
+    expect(container.textContent).toContain("Gemini Models");
+    expect(container.textContent).toContain("66% restante");
+    expect(container.textContent).toContain("22% restante");
+    expect(container.textContent).toContain("Claude and GPT models");
+    expect(container.textContent).toContain("20,320");
+
+    const weeklyTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.includes("Semanal")
+    ) as HTMLButtonElement | undefined;
+    expect(weeklyTab).toBeTruthy();
+
+    await act(async () => {
+      weeklyTab?.click();
+    });
+
+    expect(container.textContent).toContain("95,700");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).not.toContain("Model Usage · agy usage");
+  });
 });

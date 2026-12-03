@@ -4,6 +4,7 @@ import {
   formatNumber,
   type EffortLevel,
   type ModelOption,
+  type QuotaBucket,
   type SessionState,
   type UpdateStatus,
 } from "../lib/ipc";
@@ -12,6 +13,8 @@ interface StatuslineProps {
   session: SessionState | null;
   models: ModelOption[];
   preferredModel: string | null;
+  lowestQuotaBucket: QuotaBucket | null;
+  usageOpen: boolean;
   stderrCount: number;
   unreadStderrWarnings: number;
   stderrOpen: boolean;
@@ -19,6 +22,7 @@ interface StatuslineProps {
   onCycleMode: () => void;
   onUpdateModel: (modelId: string) => void;
   onUpdateEffort: (effort: EffortLevel) => void;
+  onToggleUsage: () => void;
   onToggleStderr: () => void;
   onOpenSettings: () => void;
 }
@@ -27,6 +31,8 @@ export function Statusline({
   session,
   models,
   preferredModel,
+  lowestQuotaBucket,
+  usageOpen,
   stderrCount,
   unreadStderrWarnings,
   stderrOpen,
@@ -34,6 +40,7 @@ export function Statusline({
   onCycleMode,
   onUpdateModel,
   onUpdateEffort,
+  onToggleUsage,
   onToggleStderr,
   onOpenSettings,
 }: StatuslineProps) {
@@ -206,19 +213,60 @@ export function Statusline({
         </div>
       </div>
 
-      {/* Right: Token Telemetry + Stderr + Update */}
+      {/* Right: Low-Quota Alert + Clickable Token Telemetry + Stderr + Update */}
       <div className="flex items-center gap-3.5 shrink-0">
-        {usage ? (
-          <div title={usageTooltip} className="flex items-center gap-2.5">
-            <span className="hidden lg:inline">
-              in:{formatNumber(usage.inputTokens)} out:{formatNumber(usage.outputTokens)} think:
-              {formatNumber(usage.thinkingTokens)} cache:{formatNumber(usage.cacheReadTokens)}
-            </span>
-            <span className="lg:hidden">tok:{formatNumber(usage.totalTokens)}</span>
-          </div>
-        ) : (
-          <span style={{ color: "var(--fg-subtle)" }}>tok:0</span>
-        )}
+        {lowestQuotaBucket && lowestQuotaBucket.remainingFraction <= 0.2 ? (
+          <button
+            type="button"
+            onClick={onToggleUsage}
+            className="px-1.5 py-0.5 rounded-[2px] text-[11.5px] font-semibold cursor-pointer outline-none focus-visible:outline-1 focus-visible:outline-[#E59A63]"
+            style={{
+              backgroundColor:
+                lowestQuotaBucket.remainingFraction < 0.1
+                  ? "var(--status-danger-tint)"
+                  : "var(--accent-amber-tint)",
+              border: `1px solid ${
+                lowestQuotaBucket.remainingFraction < 0.1
+                  ? "#5C2E2E"
+                  : "var(--border-default)"
+              }`,
+              color:
+                lowestQuotaBucket.remainingFraction < 0.1
+                  ? "var(--status-danger)"
+                  : "var(--accent-amber)",
+              fontFamily: "var(--font-tui)",
+            }}
+            title={`${lowestQuotaBucket.name}: ${Math.round(lowestQuotaBucket.remainingFraction * 100)}% restante (${lowestQuotaBucket.description})`}
+          >
+            quota {lowestQuotaBucket.window === "weekly" ? "wk" : lowestQuotaBucket.window}{" "}
+            {Math.round(lowestQuotaBucket.remainingFraction * 100)}%
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={onToggleUsage}
+          title={`${usageTooltip} (clique para abrir Model Usage)`}
+          aria-expanded={usageOpen}
+          aria-label="Abrir painel de Model Usage"
+          className="cursor-pointer bg-transparent border-0 p-0 text-[12px] outline-none focus-visible:outline-1 focus-visible:outline-[#E59A63]"
+          style={{
+            color: usageOpen ? "var(--accent-amber)" : "var(--fg-muted)",
+            fontFamily: "var(--font-tui)",
+          }}
+        >
+          {usage ? (
+            <>
+              <span className="hidden lg:inline">
+                in:{formatNumber(usage.inputTokens)} out:{formatNumber(usage.outputTokens)} think:
+                {formatNumber(usage.thinkingTokens)} cache:{formatNumber(usage.cacheReadTokens)}
+              </span>
+              <span className="lg:hidden">tok:{formatNumber(usage.totalTokens)}</span>
+            </>
+          ) : (
+            <span style={{ color: "var(--fg-subtle)" }}>tok:0</span>
+          )}
+        </button>
 
         <button
           type="button"

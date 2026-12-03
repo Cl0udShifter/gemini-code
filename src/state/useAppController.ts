@@ -6,6 +6,7 @@ import {
   closeSession,
   deleteSession,
   EXECUTION_MODES,
+  getModelUsageOverview,
   getUiPreference,
   listModels,
   listSessions,
@@ -25,6 +26,7 @@ import {
   type ErrorPayload,
   type ExecutionMode,
   type ModelOption,
+  type ModelUsageOverview,
   type PermissionDecision,
   type SessionState,
   type SessionSummary,
@@ -47,7 +49,7 @@ import {
   type TranscriptEntry,
 } from "./transcript";
 
-export type MainView = "session" | "settings" | "mcp" | "plugins" | "agents";
+export type MainView = "session" | "settings" | "mcp" | "plugins" | "agents" | "usage";
 
 export interface StderrEntry extends StderrLineEvent {
   id: string;
@@ -102,6 +104,9 @@ export function useAppController() {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+
+  const [usageOverview, setUsageOverview] = useState<ModelUsageOverview | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [stderrOpen, setStderrOpen] = useState(false);
@@ -166,6 +171,18 @@ export function useAppController() {
   );
 
   const pendingPermission = findPendingPermission(entries);
+
+  const loadUsageOverview = useCallback(async (forceRefresh = false) => {
+    setLoadingUsage(true);
+    try {
+      const data = await getModelUsageOverview(forceRefresh);
+      setUsageOverview(data);
+    } catch (err) {
+      setGlobalError(normalizeUnknownError(err));
+    } finally {
+      setLoadingUsage(false);
+    }
+  }, []);
 
   const refreshSessions = useCallback(async (workspaceId?: string | null) => {
     try {
@@ -418,6 +435,11 @@ export function useAppController() {
                 );
               }
             })
+            .catch(() => undefined);
+
+          // Passive cached quota read (5-min SQLite cache; zero background polling)
+          void getModelUsageOverview(false)
+            .then(setUsageOverview)
             .catch(() => undefined);
 
           if (primaryWs) {
@@ -980,6 +1002,8 @@ export function useAppController() {
     updateStatus,
     checkingUpdate,
     installingUpdate,
+    usageOverview,
+    loadingUsage,
     sidebarOpen,
     stderrOpen,
     activeView,
@@ -1011,6 +1035,7 @@ export function useAppController() {
     handleCycleMode,
     handleCheckUpdate,
     handleInstallUpdate,
+    loadUsageOverview,
     clearStderr,
   };
 }

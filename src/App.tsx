@@ -11,6 +11,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { McpServersView } from "./components/McpServersView";
 import { PluginsView } from "./components/PluginsView";
 import { AgentsView } from "./components/AgentsView";
+import { findLowestQuotaBucket, ModelUsageView } from "./components/ModelUsageView";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -147,6 +148,15 @@ export function App() {
     ctrl.sessions.find((s) => s.conversationId === ctrl.session?.conversationId) ??
     null;
 
+  const lowestQuotaBucket = findLowestQuotaBucket(ctrl.usageOverview);
+
+  const openView = (view: typeof ctrl.activeView) => {
+    ctrl.setActiveView(view);
+    if (view === "usage") {
+      void ctrl.loadUsageOverview(false);
+    }
+  };
+
   return (
     <div
       className="h-full w-full flex flex-col overflow-hidden"
@@ -187,7 +197,7 @@ export function App() {
             onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
             onDeleteSession={(id) => void ctrl.handleDeleteSession(id)}
-            onSelectView={(view) => ctrl.setActiveView(view)}
+            onSelectView={openView}
             onCloseMobile={() => {
               if (window.innerWidth < 768 && ctrl.sidebarOpen) {
                 ctrl.toggleSidebar();
@@ -210,6 +220,13 @@ export function App() {
               onRecheckHealth={() => void ctrl.recheckHealth()}
               onCheckUpdate={() => void ctrl.handleCheckUpdate()}
               onInstallUpdate={() => void ctrl.handleInstallUpdate()}
+            />
+          ) : ctrl.activeView === "usage" ? (
+            <ModelUsageView
+              overview={ctrl.usageOverview}
+              loading={ctrl.loadingUsage}
+              onRefresh={(force) => void ctrl.loadUsageOverview(force)}
+              onClose={() => ctrl.setActiveView("session")}
             />
           ) : ctrl.activeView === "mcp" ? (
             <McpServersView
@@ -273,6 +290,8 @@ export function App() {
         session={ctrl.session}
         models={ctrl.models}
         preferredModel={ctrl.preferredModel}
+        lowestQuotaBucket={lowestQuotaBucket}
+        usageOpen={ctrl.activeView === "usage"}
         stderrCount={ctrl.stderrLines.length}
         unreadStderrWarnings={ctrl.unreadStderrWarnings}
         stderrOpen={ctrl.stderrOpen}
@@ -280,9 +299,10 @@ export function App() {
         onCycleMode={ctrl.handleCycleMode}
         onUpdateModel={(model) => void ctrl.handleUpdateOptions({ model })}
         onUpdateEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
+        onToggleUsage={() => openView(ctrl.activeView === "usage" ? "session" : "usage")}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
         onOpenSettings={() =>
-          ctrl.setActiveView((v) => (v === "settings" ? "session" : "settings"))
+          openView(ctrl.activeView === "settings" ? "session" : "settings")
         }
       />
 
@@ -309,7 +329,7 @@ export function App() {
         onSelectMode={(mode) => void ctrl.handleUpdateOptions({ mode })}
         onToggleSidebar={ctrl.toggleSidebar}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
-        onSelectView={(view) => ctrl.setActiveView(view)}
+        onSelectView={openView}
       />
     </div>
   );
