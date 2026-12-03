@@ -25,7 +25,8 @@ pub fn hidden_command(binary: &PathBuf) -> Command {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("NO_COLOR", "1");
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb");
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);

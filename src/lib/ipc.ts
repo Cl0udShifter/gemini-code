@@ -367,9 +367,9 @@ export async function updateSessionOptions(input: {
   });
 }
 
-export async function listModels(): Promise<ModelOption[]> {
+export async function listModels(forceRefresh = false): Promise<ModelOption[]> {
   if (!isTauriRuntime()) return previewListModels();
-  return invoke<ModelOption[]>("list_models");
+  return invoke<ModelOption[]>("list_models", { forceRefresh });
 }
 
 export async function renameSession(

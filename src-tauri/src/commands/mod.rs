@@ -16,6 +16,7 @@ use crate::error::AppError;
 use crate::storage::AppStore;
 
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
+const MODELS_CACHE_KEY: &str = "agy_models_cache";
 
 #[tauri::command]
 pub async fn check_agy_health(
@@ -224,9 +225,27 @@ pub async fn update_session_options(
 #[tauri::command]
 pub async fn list_models(
     store: State<'_, Arc<AppStore>>,
+    force_refresh: Option<bool>,
 ) -> Result<Vec<ModelOption>, AppError> {
+    let force = force_refresh.unwrap_or(false);
+    if !force {
+        if let Ok(Some(raw)) = store.get_preference(MODELS_CACHE_KEY) {
+            if let Ok(cached) = serde_json::from_str::<Vec<ModelOption>>(&raw) {
+                if !cached.is_empty() {
+                    return Ok(cached);
+                }
+            }
+        }
+    }
+
     let override_path = store.get_agy_binary_override()?;
-    agy::list_models(override_path.as_deref()).await
+    let fresh = agy::list_models(override_path.as_deref()).await?;
+    if !fresh.is_empty() {
+        if let Ok(json) = serde_json::to_string(&fresh) {
+            let _ = store.set_preference(MODELS_CACHE_KEY, &json);
+        }
+    }
+    Ok(fresh)
 }
 
 #[tauri::command]

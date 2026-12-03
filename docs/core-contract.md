@@ -205,7 +205,7 @@ export interface ErrorPayload {
 
 | Command | Input | Output | Purpose |
 | --- | --- | --- | --- |
-| `check_agy_health` | `{ overridePath?: string \| null }` | `AgyHealthStatus` | Verify binary, version, and ACP support |
+| `check_agy_health` | `{ overridePath?: string \| null, forceRefresh?: boolean }` | `AgyHealthStatus` | Verify binary, version, and ACP support (uses SQLite cache unless `forceRefresh`) |
 | `get_ui_preference` | `{ key: string }` | `string \| null` | Read JSON-encoded preference from SQLite |
 | `set_ui_preference` | `{ key: string, valueJson: string }` | `void` | Persist JSON-encoded preference |
 | `list_workspaces` | `void` | `Workspace[]` | List recent workspaces from SQLite |
@@ -218,7 +218,7 @@ export interface ErrorPayload {
 | `cancel_turn` | `{ sessionId: string }` | `void` | Cancel in-flight generation and pending tool calls |
 | `respond_permission` | `{ sessionId: string, requestId: string, decision: PermissionDecision }` | `void` | Send explicit user Allow/Deny decision to `agy acp` |
 | `update_session_options` | `{ sessionId: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Update active model, effort, or execution mode |
-| `list_models` | `void` | `ModelOption[]` | Query available models via hidden `agy models` |
+| `list_models` | `{ forceRefresh?: boolean }` | `ModelOption[]` | Query available models via SQLite cache or hidden `agy models` |
 | `rename_session` | `{ conversationId: string, title: string }` | `SessionSummary` | Persist a custom session title in SQLite |
 | `delete_session` | `{ conversationId: string }` | `void` | Detach active session and delete/hide from SQLite session list |
 | `pin_session` | `{ conversationId: string, pinned: boolean }` | `SessionSummary` | Pin or unpin a session in SQLite metadata |
