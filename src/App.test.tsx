@@ -530,7 +530,7 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     });
 
     expect(container.textContent).toContain("Conecte o evento agy://permission-request");
-    expect(container.textContent).toContain("historico restaurado · 4 itens");
+    expect(container.textContent).toContain("historico restaurado");
     // Restored tool call starts collapsed (call id only appears when expanded)
     expect(container.textContent).toContain("edit_file");
     expect(container.textContent).not.toContain("call:hist-call-ipc-1");

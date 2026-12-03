@@ -171,6 +171,6 @@ describe("transcript state reducer", () => {
     expect(entries[1]).toMatchObject({ kind: "thinking", text: "Lendo protocol.rs", streaming: false });
     expect(entries[2]).toMatchObject({ kind: "tool", restored: true, tool: { callId: "hist-call-1" } });
     expect(entries[3]).toMatchObject({ kind: "assistant", text: "Parser atualizado.", streaming: false });
-    expect(entries[4]).toMatchObject({ kind: "divider", label: "historico restaurado · 4 itens" });
+    expect(entries[4]).toMatchObject({ kind: "divider", label: "historico restaurado" });
   });
 });

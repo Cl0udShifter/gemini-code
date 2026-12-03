@@ -324,11 +324,10 @@ export function hydrateHistoryItems(items: HistoryItem[]): TranscriptEntry[] {
     };
   });
 
-  const count = items.length;
   hydrated.push({
     kind: "divider",
     id: "hist-divider",
-    label: `historico restaurado · ${count} ${count === 1 ? "item" : "itens"}`,
+    label: "historico restaurado",
   });
 
   return hydrated;
