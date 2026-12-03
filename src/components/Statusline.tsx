@@ -114,7 +114,8 @@ export function Statusline({
   const effectiveModelId = session?.model ?? preferredModel ?? models[0]?.id ?? null;
   const activeModelObj = models.find((m) => m.id === effectiveModelId);
   const modelLabel = activeModelObj?.label ?? effectiveModelId ?? "selecionar modelo";
-  const supportsEffort = activeModelObj ? activeModelObj.supportsEffort : true;
+  const hasEmbeddedEffort = /\((low|medium|high|xhigh|extra|max)\)\s*$/i.test(modelLabel);
+  const supportsEffort = Boolean(activeModelObj?.supportsEffort) && !hasEmbeddedEffort;
   const usage = session?.usage;
 
   const usageTooltip = usage

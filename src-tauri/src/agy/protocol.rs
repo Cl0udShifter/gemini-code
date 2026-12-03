@@ -464,17 +464,13 @@ pub fn parse_models_tsv(stdout: &str) -> Vec<ModelOption> {
             .filter(|s| !s.is_empty())
             .unwrap_or(id);
 
-        let lower_id = id.to_ascii_lowercase();
-        let supports_effort = lower_id.contains("low")
-            || lower_id.contains("medium")
-            || lower_id.contains("high")
-            || lower_id.contains("xhigh")
-            || lower_id.contains("max");
-
+        // `agy models` encodes effort tiers directly into each model ID/label
+        // (e.g. `gemini-4-neon-medium` -> `Gemini 4 Neon (Medium)`), so exposing
+        // a separate effort selector duplicates and conflicts with the model choice.
         models.push(ModelOption {
             id: id.to_string(),
             label: label.to_string(),
-            supports_effort,
+            supports_effort: false,
         });
     }
     models
@@ -939,13 +935,19 @@ mod tests {
 
     #[test]
     fn parses_agy_models_tsv_output() {
-        let sample = "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n";
+        let sample = "\
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-4-neon-medium\tGemini 4 Neon (Medium)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+";
         let models = parse_models_tsv(sample);
-        assert_eq!(models.len(), 2);
+        assert_eq!(models.len(), 6);
         assert_eq!(models[0].id, "gemini-4-neon-high");
-        assert!(models[0].supports_effort);
-        assert_eq!(models[1].id, "gemini-pro-orchestrator");
-        assert!(!models[1].supports_effort);
+        assert_eq!(models[0].label, "Gemini 4 Neon (High)");
+        assert!(models.iter().all(|m| !m.supports_effort));
     }
 
     #[test]

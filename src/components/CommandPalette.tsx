@@ -170,13 +170,15 @@ export function CommandPalette({
       });
     }
 
-    for (const effort of EFFORT_LEVELS) {
-      base.push({
-        id: `effort-${effort}`,
-        group: "Effort",
-        label: `Effort: ${effort}`,
-        run: () => onSelectEffort(effort),
-      });
+    if (models.some((m) => m.supportsEffort)) {
+      for (const effort of EFFORT_LEVELS) {
+        base.push({
+          id: `effort-${effort}`,
+          group: "Effort",
+          label: `Effort: ${effort}`,
+          run: () => onSelectEffort(effort),
+        });
+      }
     }
 
     for (const ws of workspaces) {
