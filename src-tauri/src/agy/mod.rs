@@ -20,11 +20,8 @@ use crate::error::{AppError, ErrorCode};
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[cfg(windows)]
-pub const DETACHED_PROCESS: u32 = 0x0000_0008;
-
-/// Builds a hidden `agy` subprocess command for long-lived `agy acp --stdio` workers
-/// (uses `CREATE_NO_WINDOW` so child MCP processes inherit the headless console).
+/// Builds a hidden `agy` subprocess command that never spawns visible console windows
+/// on Windows (child MCP processes inherit the headless console created by `CREATE_NO_WINDOW`).
 pub fn hidden_command(binary: &PathBuf) -> Command {
     let mut cmd = Command::new(binary);
     cmd.stdin(Stdio::null())
@@ -39,20 +36,13 @@ pub fn hidden_command(binary: &PathBuf) -> Command {
     cmd
 }
 
-/// Builds a detached `agy` command for short-lived CLI subcommands (`--version`, `models`,
-/// `mcp`, `plugin`, `agents`, `conversations`) so Windows never spawns `conhost.exe` at all.
+/// Alias for short-lived `agy` CLI subcommands (`--version`, `models`, `usage`, `mcp`,
+/// `plugin`, `agents`, `conversations`). Must also use `CREATE_NO_WINDOW` (not
+/// `DETACHED_PROCESS`) because subcommands like `agy usage --json` boot the internal
+/// CLI backend and spawn stdio MCP `node.exe` children that would otherwise open visible
+/// terminal windows.
 pub fn hidden_cli_command(binary: &PathBuf) -> Command {
-    let mut cmd = Command::new(binary);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("NO_COLOR", "1")
-        .env("TERM", "dumb");
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(DETACHED_PROCESS);
-    }
-    cmd
+    hidden_command(binary)
 }
 
 /// Classifies known `agy` stderr diagnostics into typed `ErrorCode`s.
@@ -547,7 +537,6 @@ mod tests {
     #[test]
     fn uses_expected_windows_process_creation_flags() {
         assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
-        assert_eq!(DETACHED_PROCESS, 0x0000_0008);
     }
 
     #[test]
