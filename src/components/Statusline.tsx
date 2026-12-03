@@ -11,6 +11,7 @@ import {
 interface StatuslineProps {
   session: SessionState | null;
   models: ModelOption[];
+  preferredModel: string | null;
   stderrCount: number;
   unreadStderrWarnings: number;
   stderrOpen: boolean;
@@ -25,6 +26,7 @@ interface StatuslineProps {
 export function Statusline({
   session,
   models,
+  preferredModel,
   stderrCount,
   unreadStderrWarnings,
   stderrOpen,
@@ -56,7 +58,9 @@ export function Statusline({
     };
   }, [modelPopoverOpen]);
 
-  const activeModelObj = models.find((m) => m.id === session?.model);
+  const effectiveModelId = session?.model ?? preferredModel ?? models[0]?.id ?? null;
+  const activeModelObj = models.find((m) => m.id === effectiveModelId);
+  const modelLabel = activeModelObj?.label ?? effectiveModelId ?? "selecionar modelo";
   const supportsEffort = activeModelObj ? activeModelObj.supportsEffort : true;
   const usage = session?.usage;
 
@@ -107,7 +111,7 @@ export function Statusline({
             aria-expanded={modelPopoverOpen}
             aria-label="Selecionar modelo e effort"
           >
-            {session?.model ?? "default-model"}
+            {modelLabel}
             {supportsEffort && session ? ` (${session.effort})` : ""}
           </button>
 
@@ -134,7 +138,7 @@ export function Statusline({
                     </div>
                   ) : (
                     models.map((m) => {
-                      const active = session.model === m.id;
+                      const active = effectiveModelId === m.id;
                       return (
                         <button
                           key={m.id}

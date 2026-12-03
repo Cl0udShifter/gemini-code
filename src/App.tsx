@@ -66,6 +66,9 @@ export function App() {
       if (e.key === "Escape") {
         if (ctrl.paletteOpen) return; // native <dialog> closes itself
         if (ctrl.activeView !== "session") {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
           ctrl.setActiveView("session");
           return;
         }
@@ -269,6 +272,7 @@ export function App() {
       <Statusline
         session={ctrl.session}
         models={ctrl.models}
+        preferredModel={ctrl.preferredModel}
         stderrCount={ctrl.stderrLines.length}
         unreadStderrWarnings={ctrl.unreadStderrWarnings}
         stderrOpen={ctrl.stderrOpen}

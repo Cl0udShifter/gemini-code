@@ -218,4 +218,84 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(container.textContent).toContain("CLI Settings (agy)");
     expect(container.textContent).toContain("trustedWorkspaces");
   });
+
+  it("clears focus from Extensions sidebar button when exiting with Escape", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const pluginsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Plugins")
+    ) as HTMLButtonElement | undefined;
+    expect(pluginsBtn).toBeTruthy();
+
+    await act(async () => {
+      pluginsBtn?.focus();
+      pluginsBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(document.activeElement).toBe(pluginsBtn);
+    expect(container.textContent).toContain("Plugins · agy plugin");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(document.activeElement).not.toBe(pluginsBtn);
+    expect(container.textContent).not.toContain("Plugins · agy plugin");
+  });
+
+  it("never renders default-model and persists user-selected model across app restarts", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    expect(container.textContent).not.toContain("default-model");
+
+    const modelTrigger = container.querySelector(
+      'button[aria-label="Selecionar modelo e effort"]'
+    ) as HTMLButtonElement | null;
+    expect(modelTrigger).toBeTruthy();
+
+    await act(async () => {
+      modelTrigger?.click();
+    });
+
+    const flashOption = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Gemini 2.5 Flash")
+    );
+    expect(flashOption).toBeTruthy();
+
+    await act(async () => {
+      flashOption?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(modelTrigger?.textContent).toContain("Gemini 2.5 Flash");
+
+    // Simulate closing and reopening the app
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const reopenedTrigger = container.querySelector(
+      'button[aria-label="Selecionar modelo e effort"]'
+    );
+    expect(reopenedTrigger?.textContent).toContain("Gemini 2.5 Flash");
+    expect(container.textContent).not.toContain("default-model");
+  });
 });

@@ -90,6 +90,7 @@ export function useAppController() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [models, setModels] = useState<ModelOption[]>([]);
+  const [preferredModel, setPreferredModel] = useState<string | null>(null);
 
   const [session, setSession] = useState<SessionState | null>(null);
   const [startingSession, setStartingSession] = useState(false);
@@ -119,6 +120,9 @@ export function useAppController() {
   const activeSessionIdRef = useRef<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
   const activeWorkspaceIdRef = useRef<string | null>(null);
+  const preferredModelRef = useRef<string | null>(null);
+  const preferredEffortRef = useRef<EffortLevel | null>(null);
+  const preferredModeRef = useRef<ExecutionMode | null>(null);
   const stderrOpenRef = useRef<boolean>(false);
   const bootStartedRef = useRef<boolean>(false);
   const warmWorkspacesRef = useRef<Set<string>>(new Set());
@@ -231,9 +235,9 @@ export function useAppController() {
           const started = await startSession({
             workspacePath,
             conversationId: targetConvId,
-            model: opts?.model,
-            effort: opts?.effort,
-            mode: opts?.mode,
+            model: opts?.model ?? preferredModelRef.current ?? undefined,
+            effort: opts?.effort ?? preferredEffortRef.current ?? undefined,
+            mode: opts?.mode ?? preferredModeRef.current ?? undefined,
           });
           warmWorkspacesRef.current.add(normalizedWs);
           sessionCacheRef.current.set(started.conversationId, started);
@@ -297,9 +301,19 @@ export function useAppController() {
       setCheckingHealth(true);
       setGlobalError(null);
       try {
-        const [savedBinaryRaw, sidebarPref, healthResult] = await Promise.all([
+        const [
+          savedBinaryRaw,
+          sidebarPref,
+          savedModelRaw,
+          savedEffortRaw,
+          savedModeRaw,
+          healthResult,
+        ] = await Promise.all([
           getUiPreference(PREF_KEYS.AGY_BINARY_PATH),
           getUiPreference(PREF_KEYS.SIDEBAR_OPEN),
+          getUiPreference(PREF_KEYS.DEFAULT_MODEL),
+          getUiPreference(PREF_KEYS.DEFAULT_EFFORT),
+          getUiPreference(PREF_KEYS.DEFAULT_MODE),
           checkAgyHealth(explicitOverride, forceRefresh),
         ]);
 
@@ -323,6 +337,55 @@ export function useAppController() {
           }
         }
 
+        let parsedModel: string | null = null;
+        if (savedModelRaw) {
+          try {
+            const parsed = JSON.parse(savedModelRaw) as unknown;
+            if (typeof parsed === "string" && parsed.trim()) parsedModel = parsed.trim();
+          } catch {
+            // Ignore malformed preference
+          }
+        }
+        preferredModelRef.current = parsedModel;
+        setPreferredModel(parsedModel);
+
+        let parsedEffort: EffortLevel | null = null;
+        if (savedEffortRaw) {
+          try {
+            const parsed = JSON.parse(savedEffortRaw) as unknown;
+            if (
+              parsed === "low" ||
+              parsed === "medium" ||
+              parsed === "high" ||
+              parsed === "extra" ||
+              parsed === "max"
+            ) {
+              parsedEffort = parsed;
+            }
+          } catch {
+            // Ignore malformed preference
+          }
+        }
+        preferredEffortRef.current = parsedEffort;
+
+        let parsedMode: ExecutionMode | null = null;
+        if (savedModeRaw) {
+          try {
+            const parsed = JSON.parse(savedModeRaw) as unknown;
+            if (
+              parsed === "default" ||
+              parsed === "accept-edits" ||
+              parsed === "auto" ||
+              parsed === "plan"
+            ) {
+              parsedMode = parsed;
+            }
+          } catch {
+            // Ignore malformed preference
+          }
+        }
+        preferredModeRef.current = parsedMode;
+
         setHealth(healthResult);
 
         if (
@@ -344,13 +407,26 @@ export function useAppController() {
           setBooting(false);
 
           void listModels()
-            .then(setModels)
+            .then((modelList) => {
+              setModels(modelList);
+              if (!preferredModelRef.current && modelList.length > 0) {
+                const firstModelId = modelList[0].id;
+                preferredModelRef.current = firstModelId;
+                setPreferredModel(firstModelId);
+                setSession((prev) =>
+                  prev && !prev.model ? { ...prev, model: firstModelId } : prev
+                );
+              }
+            })
             .catch(() => undefined);
 
           if (primaryWs) {
             void openSessionForWorkspace(primaryWs.path, {
               workspaceId: primaryWs.id,
               conversationId: sessList[0]?.conversationId,
+              model: parsedModel ?? undefined,
+              effort: parsedEffort ?? undefined,
+              mode: parsedMode ?? undefined,
             });
           }
           return;
@@ -812,6 +888,29 @@ export function useAppController() {
       effort?: EffortLevel;
       mode?: ExecutionMode;
     }) => {
+      if (patch.model !== undefined) {
+        preferredModelRef.current = patch.model;
+        setPreferredModel(patch.model);
+        void setUiPreference(
+          PREF_KEYS.DEFAULT_MODEL,
+          JSON.stringify(patch.model)
+        ).catch(() => undefined);
+      }
+      if (patch.effort !== undefined) {
+        preferredEffortRef.current = patch.effort;
+        void setUiPreference(
+          PREF_KEYS.DEFAULT_EFFORT,
+          JSON.stringify(patch.effort)
+        ).catch(() => undefined);
+      }
+      if (patch.mode !== undefined) {
+        preferredModeRef.current = patch.mode;
+        void setUiPreference(
+          PREF_KEYS.DEFAULT_MODE,
+          JSON.stringify(patch.mode)
+        ).catch(() => undefined);
+      }
+
       if (!session) return;
       setGlobalError(null);
       try {
@@ -870,6 +969,7 @@ export function useAppController() {
     activeWorkspace,
     sessions,
     models,
+    preferredModel,
     session,
     startingSession,
     entries,

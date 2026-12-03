@@ -562,7 +562,7 @@ export function Sidebar({
                   onSelectView(active ? "session" : viewKey);
                   onCloseMobile();
                 }}
-                className="w-full text-left px-2 py-1.5 rounded-[3px] flex items-center justify-between text-[12.5px] cursor-pointer transition-colors"
+                className="w-full text-left px-2 py-1.5 rounded-[3px] flex items-center justify-between text-[12.5px] cursor-pointer transition-colors outline-none focus-visible:outline-1 focus-visible:outline-[#E59A63] focus-visible:-outline-offset-1"
                 style={{
                   backgroundColor: active ? "var(--bg-input)" : "transparent",
                   border: "none",
@@ -610,7 +610,7 @@ export function Sidebar({
             onSelectView(activeView === "settings" ? "session" : "settings");
             onCloseMobile();
           }}
-          className="bg-transparent border-0 p-0 text-[11.5px] cursor-pointer shrink-0"
+          className="bg-transparent border-0 p-0 text-[11.5px] cursor-pointer shrink-0 outline-none focus-visible:outline-1 focus-visible:outline-[#E59A63] focus-visible:outline-offset-2"
           style={{
             color: activeView === "settings" ? "var(--accent-amber)" : "var(--fg-secondary)",
             fontFamily: "var(--font-tui)",
