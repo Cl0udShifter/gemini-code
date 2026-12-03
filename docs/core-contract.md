@@ -121,6 +121,33 @@ export interface ModelOption {
   label: string;
   supportsEffort: boolean;
 }
+
+export interface McpServerInfo {
+  name: string;
+  transportType: string;
+  enabled: boolean;
+  target: string;
+}
+
+export interface PluginInfo {
+  name: string;
+  enabled: boolean;
+  version: string | null;
+  source: string | null;
+  components: string[];
+}
+
+export interface AgentOption {
+  id: string;
+  name: string;
+  description: string | null;
+}
+
+export interface CliSettingsDocument {
+  path: string;
+  exists: boolean;
+  settings: Record<string, unknown>;
+}
 ```
 
 ### 3.4 In-App Updater
@@ -194,13 +221,19 @@ export interface ErrorPayload {
 | `list_models` | `void` | `ModelOption[]` | Query available models via hidden `agy models` |
 | `rename_session` | `{ conversationId: string, title: string }` | `SessionSummary` | Persist a custom session title in SQLite |
 | `delete_session` | `{ conversationId: string }` | `void` | Detach active session and delete/hide from SQLite session list |
+| `pin_session` | `{ conversationId: string, pinned: boolean }` | `SessionSummary` | Pin or unpin a session in SQLite metadata |
 
-### Phase 2 (v0.2)
+### Phase 2 (v0.2 - Implemented in Core)
 
-- `list_mcp_servers`, `toggle_mcp_server`
-- `list_plugins`, `toggle_plugin`
-- `list_agents`
-- `read_cli_settings`, `update_cli_settings`
+| Command | Input | Output | Purpose |
+| --- | --- | --- | --- |
+| `list_mcp_servers` | `void` | `McpServerInfo[]` | List configured MCP servers via hidden `agy mcp list` |
+| `toggle_mcp_server` | `{ name: string, enabled: boolean }` | `McpServerInfo[]` | Run `agy mcp enable\|disable <name>` and return updated list (does not restart active ACP workers) |
+| `list_plugins` | `void` | `PluginInfo[]` | List installed plugins via hidden `agy plugin list` |
+| `toggle_plugin` | `{ name: string, enabled: boolean }` | `PluginInfo[]` | Run `agy plugin enable\|disable <name>` and return updated list (does not restart active ACP workers) |
+| `list_agents` | `void` | `AgentOption[]` | List custom agents via hidden `agy agents` |
+| `read_cli_settings` | `void` | `CliSettingsDocument` | Read `~/.gemini/antigravity-cli/settings.json` |
+| `update_cli_settings` | `{ patch: Record<string, unknown> }` | `CliSettingsDocument` | Partial-merge keys into `~/.gemini/antigravity-cli/settings.json` atomically, preserving unknown keys |
 
 ## 6. Tauri Events (Core -> UI)
 

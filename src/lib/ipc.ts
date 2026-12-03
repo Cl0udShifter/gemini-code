@@ -173,6 +173,33 @@ export interface ModelOption {
   supportsEffort: boolean;
 }
 
+export interface McpServerInfo {
+  name: string;
+  transportType: string;
+  enabled: boolean;
+  target: string;
+}
+
+export interface PluginInfo {
+  name: string;
+  enabled: boolean;
+  version: string | null;
+  source: string | null;
+  components: string[];
+}
+
+export interface AgentOption {
+  id: string;
+  name: string;
+  description: string | null;
+}
+
+export interface CliSettingsDocument {
+  path: string;
+  exists: boolean;
+  settings: Record<string, unknown>;
+}
+
 export interface UpdateStatus {
   available: boolean;
   currentVersion: string;
@@ -348,6 +375,76 @@ export async function renameSession(
 export async function deleteSession(conversationId: string): Promise<void> {
   if (!isTauriRuntime()) return previewDeleteSession(conversationId);
   return invoke<void>("delete_session", { conversationId });
+}
+
+export async function pinSession(
+  conversationId: string,
+  pinned: boolean
+): Promise<SessionSummary> {
+  if (!isTauriRuntime()) {
+    return {
+      conversationId,
+      workspaceId: null,
+      title: conversationId,
+      pinned,
+      updatedAt: Date.now(),
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 0,
+      },
+    };
+  }
+  return invoke<SessionSummary>("pin_session", { conversationId, pinned });
+}
+
+export async function listMcpServers(): Promise<McpServerInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<McpServerInfo[]>("list_mcp_servers");
+}
+
+export async function toggleMcpServer(
+  name: string,
+  enabled: boolean
+): Promise<McpServerInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<McpServerInfo[]>("toggle_mcp_server", { name, enabled });
+}
+
+export async function listPlugins(): Promise<PluginInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PluginInfo[]>("list_plugins");
+}
+
+export async function togglePlugin(
+  name: string,
+  enabled: boolean
+): Promise<PluginInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PluginInfo[]>("toggle_plugin", { name, enabled });
+}
+
+export async function listAgents(): Promise<AgentOption[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<AgentOption[]>("list_agents");
+}
+
+export async function readCliSettings(): Promise<CliSettingsDocument> {
+  if (!isTauriRuntime()) {
+    return { path: "~/.gemini/antigravity-cli/settings.json", exists: false, settings: {} };
+  }
+  return invoke<CliSettingsDocument>("read_cli_settings");
+}
+
+export async function updateCliSettings(
+  patch: Record<string, unknown>
+): Promise<CliSettingsDocument> {
+  if (!isTauriRuntime()) {
+    return { path: "~/.gemini/antigravity-cli/settings.json", exists: true, settings: patch };
+  }
+  return invoke<CliSettingsDocument>("update_cli_settings", { patch });
 }
 
 export async function subscribeCoreEvents(

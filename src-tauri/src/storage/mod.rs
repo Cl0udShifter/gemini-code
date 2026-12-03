@@ -407,6 +407,67 @@ impl AppStore {
         }
         Ok(ids)
     }
+
+    pub fn pin_session(
+        &self,
+        conversation_id: &str,
+        pinned: bool,
+    ) -> Result<SessionSummary, AppError> {
+        let conv_id = conversation_id.trim();
+        if conv_id.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Conversation id cannot be empty",
+            ));
+        }
+
+        let now = now_unix_ms();
+        let pinned_int = if pinned { 1 } else { 0 };
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO session_metadata (
+                conversation_id, workspace_id, custom_title, pinned,
+                total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens,
+                updated_at
+             ) VALUES (?1, NULL, NULL, ?2, 0, 0, 0, 0, ?3)
+             ON CONFLICT(conversation_id) DO UPDATE SET
+                pinned = excluded.pinned,
+                updated_at = excluded.updated_at",
+            params![conv_id, pinned_int, now],
+        )?;
+
+        let summary = conn.query_row(
+            "SELECT conversation_id, workspace_id, custom_title, pinned,
+                    total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens,
+                    updated_at
+             FROM session_metadata
+             WHERE conversation_id = ?1",
+            params![conv_id],
+            |row| {
+                let input = row.get::<_, i64>(4)?.max(0) as u64;
+                let output = row.get::<_, i64>(5)?.max(0) as u64;
+                let thinking = row.get::<_, i64>(6)?.max(0) as u64;
+                let cache_read = row.get::<_, i64>(7)?.max(0) as u64;
+                let id: String = row.get(0)?;
+                let custom: Option<String> = row.get(2)?;
+                Ok(SessionSummary {
+                    title: custom.unwrap_or_else(|| id.clone()),
+                    conversation_id: id,
+                    workspace_id: row.get(1)?,
+                    pinned: row.get::<_, i64>(3)? != 0,
+                    updated_at: row.get(8)?,
+                    usage: TokenUsage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        thinking_tokens: thinking,
+                        cache_read_tokens: cache_read,
+                        total_tokens: input.saturating_add(output).saturating_add(thinking),
+                    },
+                })
+            },
+        )?;
+        Ok(summary)
+    }
 }
 
 fn normalize_path(path: &Path) -> String {
@@ -534,5 +595,15 @@ mod tests {
         store.delete_session("conv-1").unwrap();
         assert!(store.list_session_metadata(None).unwrap().is_empty());
         assert!(store.list_deleted_session_ids().unwrap().contains("conv-1"));
+    }
+
+    #[test]
+    fn pins_and_unpins_sessions() {
+        let store = AppStore::open_in_memory().unwrap();
+        let pinned = store.pin_session("conv-pin", true).unwrap();
+        assert!(pinned.pinned);
+
+        let unpinned = store.pin_session("conv-pin", false).unwrap();
+        assert!(!unpinned.pinned);
     }
 }

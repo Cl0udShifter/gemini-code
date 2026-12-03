@@ -8,8 +8,9 @@ use crate::agy::session_manager::{
     SessionManager, StartSessionInput, UpdateSessionOptionsInput,
 };
 use crate::core::{
-    AgyHealthStatus, EffortLevel, ExecutionMode, ModelOption, PermissionDecision, SessionState,
-    SessionSummary, TokenUsage, Workspace,
+    AgentOption, AgyHealthStatus, CliSettingsDocument, EffortLevel, ExecutionMode, McpServerInfo,
+    ModelOption, PermissionDecision, PluginInfo, SessionState, SessionSummary, TokenUsage,
+    Workspace,
 };
 use crate::error::AppError;
 use crate::storage::AppStore;
@@ -245,4 +246,63 @@ pub async fn delete_session(
 ) -> Result<(), AppError> {
     manager.close_by_conversation_id(&conversation_id).await;
     store.delete_session(&conversation_id)
+}
+
+#[tauri::command]
+pub fn pin_session(
+    store: State<'_, Arc<AppStore>>,
+    conversation_id: String,
+    pinned: bool,
+) -> Result<SessionSummary, AppError> {
+    store.pin_session(&conversation_id, pinned)
+}
+
+#[tauri::command]
+pub async fn list_mcp_servers(
+    store: State<'_, Arc<AppStore>>,
+) -> Result<Vec<McpServerInfo>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::list_mcp_servers(override_path.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn toggle_mcp_server(
+    store: State<'_, Arc<AppStore>>,
+    name: String,
+    enabled: bool,
+) -> Result<Vec<McpServerInfo>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::toggle_mcp_server(override_path.as_deref(), &name, enabled).await
+}
+
+#[tauri::command]
+pub async fn list_plugins(store: State<'_, Arc<AppStore>>) -> Result<Vec<PluginInfo>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::list_plugins(override_path.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn toggle_plugin(
+    store: State<'_, Arc<AppStore>>,
+    name: String,
+    enabled: bool,
+) -> Result<Vec<PluginInfo>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::toggle_plugin(override_path.as_deref(), &name, enabled).await
+}
+
+#[tauri::command]
+pub async fn list_agents(store: State<'_, Arc<AppStore>>) -> Result<Vec<AgentOption>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::list_agents(override_path.as_deref()).await
+}
+
+#[tauri::command]
+pub fn read_cli_settings() -> Result<CliSettingsDocument, AppError> {
+    agy::read_cli_settings()
+}
+
+#[tauri::command]
+pub fn update_cli_settings(patch: serde_json::Value) -> Result<CliSettingsDocument, AppError> {
+    agy::update_cli_settings(patch)
 }

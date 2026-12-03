@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
 use crate::core::{
-    CoreEvent, EffortLevel, ExecutionMode, FileDiff, ModelOption, PermissionDecision,
-    PermissionRequest, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus, ToolUpdateEvent,
-    UsageUpdateEvent,
+    AgentOption, CoreEvent, EffortLevel, ExecutionMode, FileDiff, McpServerInfo, ModelOption,
+    PermissionDecision, PermissionRequest, PluginInfo, TextDeltaEvent, TokenUsage, ToolCallState,
+    ToolCallStatus, ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -477,6 +477,132 @@ pub fn parse_conversations_list(stdout: &str) -> Vec<(String, String)> {
     items
 }
 
+pub fn parse_mcp_list(stdout: &str) -> Vec<McpServerInfo> {
+    let mut servers = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("NAME")
+            || trimmed.starts_with("No MCP")
+            || trimmed.starts_with("---")
+        {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let Some(transport_type) = parts.next() else {
+            continue;
+        };
+        let Some(status) = parts.next() else {
+            continue;
+        };
+        let rest: Vec<&str> = parts.collect();
+        servers.push(McpServerInfo {
+            name: name.to_string(),
+            transport_type: transport_type.to_string(),
+            enabled: status.eq_ignore_ascii_case("enabled"),
+            target: rest.join(" "),
+        });
+    }
+    servers
+}
+
+pub fn parse_plugin_list(stdout: &str) -> Vec<PluginInfo> {
+    let mut plugins: Vec<PluginInfo> = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Installed plugins")
+            || trimmed.starts_with("No plugins")
+        {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ") {
+            let (name, meta) = match rest.split_once('(') {
+                Some((n, m)) => (n.trim(), m.trim_end_matches(')').trim()),
+                None => (rest.trim(), ""),
+            };
+            let mut enabled = false;
+            let mut version = None;
+            for token in meta.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if token.eq_ignore_ascii_case("enabled") {
+                    enabled = true;
+                } else if token.eq_ignore_ascii_case("disabled") {
+                    enabled = false;
+                } else if version.is_none() {
+                    version = Some(token.to_string());
+                }
+            }
+            plugins.push(PluginInfo {
+                name: name.to_string(),
+                enabled,
+                version,
+                source: None,
+                components: Vec::new(),
+            });
+        } else if let Some(current) = plugins.last_mut() {
+            if let Some(src) = trimmed.strip_prefix("Source:") {
+                let s = src.trim();
+                if !s.is_empty() {
+                    current.source = Some(s.to_string());
+                }
+            } else if let Some(comp) = trimmed.strip_prefix("Components:") {
+                current.components = comp
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect();
+            }
+        }
+    }
+    plugins
+}
+
+pub fn parse_agents_list(stdout: &str) -> Vec<AgentOption> {
+    let mut agents = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("No ")
+            || trimmed.starts_with("NAME")
+            || trimmed.starts_with("Available")
+        {
+            continue;
+        }
+        let cleaned = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        if let Some((id, desc)) = cleaned.split_once('\t') {
+            let id = id.trim();
+            let desc = desc.trim();
+            if !id.is_empty() {
+                agents.push(AgentOption {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    description: if desc.is_empty() {
+                        None
+                    } else {
+                        Some(desc.to_string())
+                    },
+                });
+            }
+        } else {
+            let mut parts = cleaned.splitn(2, " - ");
+            let id = parts.next().unwrap_or("").trim();
+            let desc = parts.next().map(str::trim).filter(|s| !s.is_empty());
+            if !id.is_empty() {
+                agents.push(AgentOption {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    description: desc.map(ToOwned::to_owned),
+                });
+            }
+        }
+    }
+    agents
+}
+
 fn extract_chunk_text(update: &Value) -> Option<String> {
     if let Some(text) = update
         .get("content")
@@ -703,5 +829,51 @@ mod tests {
         let rows = parse_conversations_list(sample);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "c3b66b04-872b-4fbe-a3a4-058a026ef20a");
+    }
+
+    #[test]
+    fn parses_mcp_plugin_and_agents_outputs() {
+        let mcp_out = "\
+NAME             TYPE   STATUS    COMMAND/URL
+frontend-design  stdio  enabled   node index.js
+screenrove       http   disabled  https://screenrove.com/mcp
+";
+        let mcps = parse_mcp_list(mcp_out);
+        assert_eq!(mcps.len(), 2);
+        assert_eq!(mcps[0].name, "frontend-design");
+        assert!(mcps[0].enabled);
+        assert_eq!(mcps[0].target, "node index.js");
+        assert_eq!(mcps[1].transport_type, "http");
+        assert!(!mcps[1].enabled);
+
+        let plugin_out = "\
+Installed plugins:
+- context7 (enabled, 1.0.1)
+    Source:     antigravity-plugins-partners
+    Components: 1 skill, 1 MCP server
+- custom-rules (disabled)
+    Components: 1 rule
+";
+        let plugins = parse_plugin_list(plugin_out);
+        assert_eq!(plugins.len(), 2);
+        assert_eq!(plugins[0].name, "context7");
+        assert!(plugins[0].enabled);
+        assert_eq!(plugins[0].version.as_deref(), Some("1.0.1"));
+        assert_eq!(
+            plugins[0].source.as_deref(),
+            Some("antigravity-plugins-partners")
+        );
+        assert_eq!(plugins[0].components, vec!["1 skill", "1 MCP server"]);
+        assert!(!plugins[1].enabled);
+        assert_eq!(plugins[1].version, None);
+
+        assert!(parse_agents_list("").is_empty());
+        let agents = parse_agents_list("reviewer\tCode review specialist\n");
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].id, "reviewer");
+        assert_eq!(
+            agents[0].description.as_deref(),
+            Some("Code review specialist")
+        );
     }
 }
