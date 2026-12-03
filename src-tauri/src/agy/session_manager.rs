@@ -399,23 +399,24 @@ impl SessionManager {
             .await
             .insert(session_id.clone(), Arc::clone(&active));
 
-        // Apply non-default startup overrides asynchronously so session creation returns immediately.
-        let mode_override = input.mode.filter(|m| *m != ExecutionMode::Default);
+        // Apply non-default execution mode synchronously so the first prompt never races with mode setup.
+        if let Some(mode) = input.mode.filter(|m| *m != ExecutionMode::Default) {
+            let id = worker.alloc_id();
+            let _ = worker
+                .call_rpc(
+                    build_set_mode_request(id, &acp_sid, mode),
+                    Duration::from_secs(5),
+                )
+                .await;
+        }
+
+        // Apply optional model / effort overrides asynchronously so session creation stays instant.
         let model_override = input.model.clone().filter(|m| !m.trim().is_empty());
         let effort_override = input.effort.filter(|e| *e != EffortLevel::Medium);
-        if mode_override.is_some() || model_override.is_some() || effort_override.is_some() {
+        if model_override.is_some() || effort_override.is_some() {
             let worker_bg = Arc::clone(&worker);
             let acp_sid_bg = acp_sid.clone();
             tokio::spawn(async move {
-                if let Some(mode) = mode_override {
-                    let id = worker_bg.alloc_id();
-                    let _ = worker_bg
-                        .call_rpc(
-                            build_set_mode_request(id, &acp_sid_bg, mode),
-                            Duration::from_secs(10),
-                        )
-                        .await;
-                }
                 if let Some(model) = model_override {
                     let id = worker_bg.alloc_id();
                     let _ = worker_bg

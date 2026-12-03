@@ -91,7 +91,7 @@ impl EffortLevel {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
-            Self::Extra => "extra",
+            Self::Extra => "xhigh",
             Self::Max => "max",
         }
     }
@@ -521,5 +521,11 @@ mod tests {
         let clamped = SessionContextStatus::compute("s1", None, 999_999, Some(100_000), 0);
         assert_eq!(clamped.fill_ratio, 1.0);
         assert_eq!(clamped.remaining_tokens, 0);
+    }
+
+    #[test]
+    fn maps_extra_effort_to_acp_xhigh() {
+        assert_eq!(EffortLevel::Extra.as_acp_effort(), "xhigh");
+        assert_eq!(ExecutionMode::AcceptEdits.as_acp_mode(), "accept-edits");
     }
 }

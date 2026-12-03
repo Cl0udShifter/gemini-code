@@ -16,6 +16,19 @@ function contextColor(level: SessionContextStatus["level"]): string {
   return "var(--status-success)";
 }
 
+function modeDescription(mode: SessionState["mode"] | undefined): string {
+  switch (mode) {
+    case "accept-edits":
+      return "Accept edits: aprova edicoes de arquivo no workspace automaticamente (comandos de terminal ainda pedem permissao)";
+    case "auto":
+      return "Auto: aprova edicoes e comandos seguros automaticamente; pede aprovacao em acoes irreversiveis";
+    case "plan":
+      return "Plan: planeja antes de executar tarefas";
+    default:
+      return "Default: pede permissao antes de edicoes e comandos";
+  }
+}
+
 function formatCompactTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
@@ -144,7 +157,7 @@ export function Statusline({
             color: "var(--accent-amber)",
             fontFamily: "var(--font-tui)",
           }}
-          title="Alternar modo de execucao (Shift+Tab)"
+          title={`${modeDescription(session?.mode)} (Shift+Tab para alternar)`}
         >
           mode:{session?.mode ?? "default"}{" "}
           <span style={{ color: "var(--fg-subtle)" }}>[Shift+Tab]</span>
