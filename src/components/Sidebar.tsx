@@ -1,0 +1,460 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  formatNumber,
+  type AgyHealthStatus,
+  type SessionState,
+  type SessionSummary,
+  type Workspace,
+} from "../lib/ipc";
+import { APP_VERSION, isTauriRuntime, pickFolderDialog } from "../lib/desktop";
+
+interface SidebarProps {
+  open: boolean;
+  health: AgyHealthStatus | null;
+  workspaces: Workspace[];
+  activeWorkspace: Workspace | null;
+  sessions: SessionSummary[];
+  activeSession: SessionState | null;
+  hasPendingPermission: boolean;
+  settingsOpen: boolean;
+  onSelectWorkspace: (ws: Workspace) => void;
+  onAddWorkspace: (path: string, label?: string) => Promise<Workspace | null>;
+  onRemoveWorkspace: (workspaceId: string) => void;
+  onSelectSession: (summary: SessionSummary) => void;
+  onNewSession: () => void;
+  onOpenSettings: () => void;
+  onCloseMobile: () => void;
+}
+
+function formatRelativeTime(epochMs: number): string {
+  if (!epochMs) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
+  if (diffSec < 90) return "agora";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return `${days}d`;
+}
+
+export function Sidebar({
+  open,
+  health,
+  workspaces,
+  activeWorkspace,
+  sessions,
+  activeSession,
+  hasPendingPermission,
+  settingsOpen,
+  onSelectWorkspace,
+  onAddWorkspace,
+  onRemoveWorkspace,
+  onSelectSession,
+  onNewSession,
+  onOpenSettings,
+  onCloseMobile,
+}: SidebarProps) {
+  const [wsPopoverOpen, setWsPopoverOpen] = useState(false);
+  const [addingManual, setAddingManual] = useState(false);
+  const [manualPath, setManualPath] = useState("");
+  const [manualLabel, setManualLabel] = useState("");
+  const wsPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!wsPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (wsPopoverRef.current && !wsPopoverRef.current.contains(e.target as Node)) {
+        setWsPopoverOpen(false);
+        setAddingManual(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setWsPopoverOpen(false);
+        setAddingManual(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [wsPopoverOpen]);
+
+  if (!open) return null;
+
+  const pinned = sessions.filter((s) => s.pinned);
+  const recent = sessions.filter((s) => !s.pinned);
+
+  const handleBrowseFolder = async () => {
+    const picked = await pickFolderDialog("Adicionar pasta de workspace");
+    if (picked) {
+      await onAddWorkspace(picked);
+      setWsPopoverOpen(false);
+    }
+  };
+
+  const handleManualAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!manualPath.trim()) return;
+    const created = await onAddWorkspace(manualPath, manualLabel || undefined);
+    if (created) {
+      setManualPath("");
+      setManualLabel("");
+      setAddingManual(false);
+      setWsPopoverOpen(false);
+    }
+  };
+
+  const renderSessionRow = (summary: SessionSummary) => {
+    const isActive =
+      !settingsOpen && activeSession?.conversationId === summary.conversationId;
+    const statusTag =
+      isActive && hasPendingPermission
+        ? { text: "perm", color: "var(--accent-amber)" }
+        : isActive && activeSession?.status === "running"
+          ? { text: "run", color: "var(--accent-amber)" }
+          : isActive && activeSession?.status === "error"
+            ? { text: "err", color: "var(--status-danger)" }
+            : null;
+
+    return (
+      <button
+        key={summary.conversationId}
+        type="button"
+        onClick={() => {
+          onSelectSession(summary);
+          onCloseMobile();
+        }}
+        className="w-full text-left px-2 py-2 rounded-[3px] cursor-pointer transition-colors"
+        style={{
+          backgroundColor: isActive ? "var(--bg-input)" : "transparent",
+          border: "none",
+          borderLeft: isActive
+            ? "2px solid var(--accent-amber)"
+            : "2px solid transparent",
+          color: isActive ? "var(--fg-primary)" : "var(--fg-muted)",
+          fontFamily: "var(--font-tui)",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2 text-[12.5px]">
+          <span className="truncate">
+            {summary.pinned ? "* " : ""}
+            {summary.title}
+          </span>
+        </div>
+        <div
+          className="flex items-center justify-between text-[11px] mt-0.5"
+          style={{ color: "var(--fg-subtle)" }}
+        >
+          <span>{formatNumber(summary.usage.totalTokens)} tok</span>
+          {statusTag ? (
+            <span
+              className={statusTag.text === "run" ? "tui-pulse font-semibold" : "font-semibold"}
+              style={{ color: statusTag.color }}
+            >
+              {statusTag.text}
+            </span>
+          ) : (
+            <span>{formatRelativeTime(summary.updatedAt)}</span>
+          )}
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <aside
+      aria-label="Workspaces e sessoes"
+      className="flex flex-col shrink-0 w-[240px] h-full select-none"
+      style={{
+        backgroundColor: "var(--bg-sidebar)",
+        borderRight: "1px solid var(--border-default)",
+      }}
+    >
+      {/* Brand Header */}
+      <div
+        className="px-3.5 py-3 flex items-center justify-between shrink-0"
+        style={{ borderBottom: "1px solid var(--border-default)" }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="inline-block w-2 h-2 shrink-0"
+            style={{ backgroundColor: "var(--accent-amber)" }}
+            aria-hidden="true"
+          />
+          <span className="text-[13.5px] font-semibold tracking-tight truncate">
+            gemini-code
+          </span>
+        </div>
+        <span className="text-[11px]" style={{ color: "var(--fg-muted)" }}>
+          v{APP_VERSION}
+        </span>
+      </div>
+
+      {/* Workspace Switcher */}
+      <div
+        className="px-3 py-2.5 shrink-0 relative"
+        style={{ borderBottom: "1px solid var(--border-subtle)" }}
+        ref={wsPopoverRef}
+      >
+        <div
+          className="text-[11px] font-semibold tracking-[0.04em] mb-1.5"
+          style={{ color: "var(--fg-subtle)" }}
+        >
+          WORKSPACE
+        </div>
+        <button
+          type="button"
+          onClick={() => setWsPopoverOpen((v) => !v)}
+          className="w-full px-2.5 py-1.5 rounded-[3px] flex items-center justify-between gap-2 text-[12.5px] cursor-pointer"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            border: `1px solid ${wsPopoverOpen ? "var(--border-focus)" : "var(--border-default)"}`,
+            color: "var(--fg-primary)",
+            fontFamily: "var(--font-tui)",
+          }}
+          aria-expanded={wsPopoverOpen}
+          aria-label="Selecionar ou adicionar workspace"
+        >
+          <span className="truncate">
+            {activeWorkspace ? activeWorkspace.label : "Adicionar pasta..."}
+          </span>
+          <span className="text-[11px] shrink-0" style={{ color: "var(--fg-muted)" }}>
+            [w]
+          </span>
+        </button>
+
+        {wsPopoverOpen ? (
+          <div
+            className="tui-reveal absolute left-3 right-3 top-[66px] z-30 rounded-[4px] p-2 space-y-2"
+            style={{
+              backgroundColor: "var(--bg-composer-bar)",
+              border: "1px solid var(--border-strong)",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.52)",
+            }}
+          >
+            <div className="space-y-1 max-h-[180px] overflow-y-auto tui-scroll">
+              {workspaces.length === 0 ? (
+                <div className="px-2 py-1.5 text-[12px]" style={{ color: "var(--fg-muted)" }}>
+                  Nenhum workspace salvo.
+                </div>
+              ) : (
+                workspaces.map((ws) => {
+                  const selected = ws.id === activeWorkspace?.id;
+                  return (
+                    <div
+                      key={ws.id}
+                      className="flex items-center justify-between gap-1 rounded-[3px] px-2 py-1"
+                      style={{
+                        backgroundColor: selected ? "var(--bg-input)" : "transparent",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectWorkspace(ws);
+                          setWsPopoverOpen(false);
+                        }}
+                        className="flex-1 text-left bg-transparent border-0 p-0 cursor-pointer min-w-0"
+                        style={{
+                          color: selected ? "var(--accent-amber)" : "var(--fg-primary)",
+                          fontFamily: "var(--font-tui)",
+                        }}
+                        title={ws.path}
+                      >
+                        <div className="text-[12.5px] truncate">{ws.label}</div>
+                        <div
+                          className="text-[11px] truncate"
+                          style={{ color: "var(--fg-subtle)" }}
+                        >
+                          {ws.path}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveWorkspace(ws.id)}
+                        className="tui-btn tui-btn-ghost !h-[22px] !px-1.5 !text-[11px] shrink-0"
+                        style={{ color: "var(--fg-subtle)" }}
+                        title="Remover da lista (nao apaga arquivos do disco)"
+                        aria-label={`Remover workspace ${ws.label}`}
+                      >
+                        x
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div
+              className="pt-2 space-y-1.5"
+              style={{ borderTop: "1px solid var(--border-subtle)" }}
+            >
+              {isTauriRuntime() ? (
+                <button
+                  type="button"
+                  onClick={() => void handleBrowseFolder()}
+                  className="tui-btn tui-btn-secondary w-full !h-[28px] !text-[12px]"
+                >
+                  + Add folder...
+                </button>
+              ) : null}
+
+              {addingManual ? (
+                <form onSubmit={(e) => void handleManualAdd(e)} className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={manualPath}
+                    onChange={(e) => setManualPath(e.target.value)}
+                    placeholder="C:\caminho\do\projeto"
+                    className="tui-field w-full h-[28px] px-2 text-[12px]"
+                    autoFocus
+                  />
+                  <input
+                    type="text"
+                    value={manualLabel}
+                    onChange={(e) => setManualLabel(e.target.value)}
+                    placeholder="Rotulo opcional"
+                    className="tui-field w-full h-[28px] px-2 text-[12px]"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="submit"
+                      className="tui-btn tui-btn-primary flex-1 !h-[26px] !text-[12px]"
+                    >
+                      Adicionar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingManual(false)}
+                      className="tui-btn tui-btn-secondary !h-[26px] !px-2 !text-[12px]"
+                    >
+                      x
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingManual(true)}
+                  className="tui-btn tui-btn-ghost w-full !h-[26px] !text-[12px] !justify-start"
+                >
+                  + Informar caminho manual
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Sessions List */}
+      <div className="flex-1 overflow-y-auto tui-scroll p-2 space-y-3">
+        {pinned.length > 0 ? (
+          <div className="space-y-0.5">
+            <div
+              className="px-2 py-1 text-[11px] font-semibold tracking-[0.04em]"
+              style={{ color: "var(--fg-subtle)" }}
+            >
+              PINNED
+            </div>
+            {pinned.map(renderSessionRow)}
+          </div>
+        ) : null}
+
+        <div className="space-y-0.5">
+          <div className="px-2 py-1 flex items-center justify-between">
+            <span
+              className="text-[11px] font-semibold tracking-[0.04em]"
+              style={{ color: "var(--fg-subtle)" }}
+            >
+              SESSIONS
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onNewSession();
+                onCloseMobile();
+              }}
+              disabled={!activeWorkspace}
+              className="bg-transparent border-0 p-0 text-[11.5px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              style={{ color: "var(--accent-amber)", fontFamily: "var(--font-tui)" }}
+              title="Nova sessao (Ctrl+N)"
+            >
+              + new
+            </button>
+          </div>
+
+          {sessions.length === 0 ? (
+            <div className="px-2 py-2 text-[12px]" style={{ color: "var(--fg-subtle)" }}>
+              {activeWorkspace
+                ? "Sem sessoes anteriores neste workspace."
+                : "Selecione um workspace para listar sessoes."}
+            </div>
+          ) : recent.length === 0 ? (
+            <div className="px-2 py-1 text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
+              Todas as sessoes estao fixadas acima.
+            </div>
+          ) : (
+            recent.map(renderSessionRow)
+          )}
+        </div>
+
+        {/* Reserved Phase 2 (v0.2) slot */}
+        <div
+          className="pt-2 px-2"
+          style={{ borderTop: "1px solid var(--border-subtle)" }}
+        >
+          <div
+            className="text-[11px] font-semibold tracking-[0.04em] mb-1"
+            style={{ color: "var(--fg-subtle)" }}
+          >
+            EXTENSIONS (v0.2)
+          </div>
+          <div className="text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
+            MCP · Plugins · Agents
+          </div>
+        </div>
+      </div>
+
+      {/* Footer: agy Health + Settings */}
+      <div
+        className="px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] shrink-0"
+        style={{
+          borderTop: "1px solid var(--border-default)",
+          color: "var(--fg-muted)",
+        }}
+      >
+        <div className="truncate">
+          <span>agy {health?.version ?? "?"}</span>
+          <span
+            className="ml-2"
+            style={{
+              color: health?.authenticated
+                ? "var(--status-success)"
+                : "var(--accent-amber)",
+            }}
+          >
+            {health?.authenticated ? "auth:ok" : "auth:!"}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onOpenSettings();
+            onCloseMobile();
+          }}
+          className="bg-transparent border-0 p-0 text-[11.5px] cursor-pointer shrink-0"
+          style={{
+            color: settingsOpen ? "var(--accent-amber)" : "var(--fg-secondary)",
+            fontFamily: "var(--font-tui)",
+          }}
+        >
+          [cfg]
+        </button>
+      </div>
+    </aside>
+  );
+}

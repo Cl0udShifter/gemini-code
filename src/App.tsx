@@ -1,36 +1,277 @@
-import { useEffect, useState } from "react";
-import { checkAgyHealth, formatAgySummary, type AgyHealthStatus } from "./lib/ipc";
+import { useEffect } from "react";
+import { useAppController } from "./state/useAppController";
+import { HealthGate } from "./components/HealthGate";
+import { Sidebar } from "./components/Sidebar";
+import { TranscriptView } from "./components/TranscriptView";
+import { ComposerBar } from "./components/ComposerBar";
+import { StderrDrawer } from "./components/StderrDrawer";
+import { Statusline } from "./components/Statusline";
+import { CommandPalette } from "./components/CommandPalette";
+import { SettingsPanel } from "./components/SettingsPanel";
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
 
 export function App() {
-  const [health, setHealth] = useState<AgyHealthStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const ctrl = useAppController();
 
+  // Global keyboard contract (DESIGN.md section 8)
   useEffect(() => {
-    let active = true;
-    checkAgyHealth()
-      .then((res) => {
-        if (active) setHealth(res);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : String(err));
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        ctrl.setPaletteOpen((v) => !v);
+        return;
+      }
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        ctrl.toggleSidebar();
+        return;
+      }
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        ctrl.setStderrOpen((v) => !v);
+        return;
+      }
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void ctrl.handleNewSession();
+        return;
+      }
+
+      if (e.shiftKey && e.key === "Tab" && !mod && !e.altKey) {
+        if (ctrl.isHealthReady && ctrl.session && !ctrl.paletteOpen) {
+          e.preventDefault();
+          ctrl.handleCycleMode();
         }
-      });
-    return () => {
-      active = false;
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (ctrl.paletteOpen) return; // native <dialog> closes itself
+        if (ctrl.settingsOpen) {
+          ctrl.setSettingsOpen(false);
+          return;
+        }
+        if (ctrl.session?.status === "running") {
+          e.preventDefault();
+          void ctrl.handleCancelTurn();
+          return;
+        }
+        if (ctrl.stderrOpen) {
+          ctrl.setStderrOpen(false);
+        }
+        return;
+      }
+
+      // Guarded Y / N shortcuts for active human-in-the-loop PermissionRequest
+      if (
+        !mod &&
+        !e.altKey &&
+        !ctrl.paletteOpen &&
+        !ctrl.settingsOpen &&
+        !isEditableTarget(e.target) &&
+        ctrl.pendingPermission
+      ) {
+        const lower = e.key.toLowerCase();
+        if (lower === "y") {
+          e.preventDefault();
+          void ctrl.handleRespondPermission(
+            ctrl.pendingPermission.requestId,
+            "allow_once"
+          );
+        } else if (lower === "n") {
+          e.preventDefault();
+          void ctrl.handleRespondPermission(
+            ctrl.pendingPermission.requestId,
+            "deny"
+          );
+        }
+      }
     };
-  }, []);
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [ctrl]);
+
+  if (ctrl.booting) {
+    return (
+      <main
+        className="h-full w-full flex items-center justify-center text-[13px]"
+        style={{ backgroundColor: "var(--bg-canvas)", color: "var(--fg-muted)" }}
+      >
+        <div className="flex items-center gap-2.5">
+          <span
+            className="inline-block w-2 h-2 tui-pulse"
+            style={{ backgroundColor: "var(--accent-amber)" }}
+          />
+          <span>Verificando binario local agy...</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (!ctrl.isHealthReady) {
+    return (
+      <HealthGate
+        health={ctrl.health}
+        checking={ctrl.checkingHealth}
+        binaryOverride={ctrl.binaryOverride}
+        globalError={ctrl.globalError}
+        onRecheck={() => void ctrl.recheckHealth()}
+        onSaveBinaryPath={(path) => void ctrl.saveBinaryOverride(path)}
+      />
+    );
+  }
+
+  const activeSessionSummary =
+    ctrl.sessions.find((s) => s.conversationId === ctrl.session?.conversationId) ??
+    null;
 
   return (
-    <main className="min-h-screen p-6 font-mono text-sm">
-      <h1 className="text-base font-semibold text-zinc-100">Gemini Code</h1>
-      <p className="mt-2 text-zinc-400">
-        {error
-          ? `IPC error: ${error}`
-          : health
-            ? formatAgySummary(health)
-            : "Checking local agy binary..."}
-      </p>
-    </main>
+    <div
+      className="h-full w-full flex flex-col overflow-hidden"
+      style={{ backgroundColor: "var(--bg-canvas)", color: "var(--fg-primary)" }}
+    >
+      <div className="flex flex-1 min-h-0 relative">
+        {/* Mobile/narrow backdrop when sidebar overlays below 900px */}
+        {ctrl.sidebarOpen ? (
+          <div
+            onClick={ctrl.toggleSidebar}
+            className="fixed inset-0 z-20 md:hidden"
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.55)" }}
+            aria-hidden="true"
+          />
+        ) : null}
+
+        <div
+          className={
+            ctrl.sidebarOpen
+              ? "fixed inset-y-0 left-0 z-30 md:static md:z-auto h-full"
+              : "hidden"
+          }
+        >
+          <Sidebar
+            open={ctrl.sidebarOpen}
+            health={ctrl.health}
+            workspaces={ctrl.workspaces}
+            activeWorkspace={ctrl.activeWorkspace}
+            sessions={ctrl.sessions}
+            activeSession={ctrl.session}
+            hasPendingPermission={Boolean(ctrl.pendingPermission)}
+            settingsOpen={ctrl.settingsOpen}
+            onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
+            onAddWorkspace={(path, label) => ctrl.handleAddWorkspace(path, label)}
+            onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
+            onSelectSession={(s) => void ctrl.handleSelectSession(s)}
+            onNewSession={() => void ctrl.handleNewSession()}
+            onOpenSettings={() => ctrl.setSettingsOpen(true)}
+            onCloseMobile={() => {
+              if (window.innerWidth < 768 && ctrl.sidebarOpen) {
+                ctrl.toggleSidebar();
+              }
+            }}
+          />
+        </div>
+
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          {ctrl.settingsOpen ? (
+            <SettingsPanel
+              health={ctrl.health}
+              binaryOverride={ctrl.binaryOverride}
+              checkingHealth={ctrl.checkingHealth}
+              updateStatus={ctrl.updateStatus}
+              checkingUpdate={ctrl.checkingUpdate}
+              installingUpdate={ctrl.installingUpdate}
+              onClose={() => ctrl.setSettingsOpen(false)}
+              onSaveBinaryPath={(path) => void ctrl.saveBinaryOverride(path)}
+              onRecheckHealth={() => void ctrl.recheckHealth()}
+              onCheckUpdate={() => void ctrl.handleCheckUpdate()}
+              onInstallUpdate={() => void ctrl.handleInstallUpdate()}
+            />
+          ) : (
+            <>
+              <TranscriptView
+                workspace={ctrl.activeWorkspace}
+                session={ctrl.session}
+                sessionSummary={activeSessionSummary}
+                startingSession={ctrl.startingSession}
+                entries={ctrl.entries}
+                sidebarOpen={ctrl.sidebarOpen}
+                globalError={ctrl.globalError}
+                onToggleSidebar={ctrl.toggleSidebar}
+                onOpenPalette={() => ctrl.setPaletteOpen(true)}
+                onAddWorkspace={(path) => void ctrl.handleAddWorkspace(path)}
+                onRestartSession={() => void ctrl.handleRestartSession()}
+                onRespondPermission={(reqId, decision) =>
+                  void ctrl.handleRespondPermission(reqId, decision)
+                }
+                onOpenStderr={() => ctrl.setStderrOpen(true)}
+                onDismissGlobalError={() => ctrl.setGlobalError(null)}
+              />
+
+              <StderrDrawer
+                open={ctrl.stderrOpen}
+                lines={ctrl.stderrLines}
+                onClose={() => ctrl.setStderrOpen(false)}
+                onClear={ctrl.clearStderr}
+              />
+
+              <ComposerBar
+                session={ctrl.session}
+                disabled={!ctrl.activeWorkspace || ctrl.startingSession}
+                hasPendingPermission={Boolean(ctrl.pendingPermission)}
+                onSend={ctrl.handleSendPrompt}
+                onCancel={() => void ctrl.handleCancelTurn()}
+              />
+            </>
+          )}
+        </main>
+      </div>
+
+      <Statusline
+        session={ctrl.session}
+        models={ctrl.models}
+        stderrCount={ctrl.stderrLines.length}
+        unreadStderrWarnings={ctrl.unreadStderrWarnings}
+        stderrOpen={ctrl.stderrOpen}
+        updateStatus={ctrl.updateStatus}
+        onCycleMode={ctrl.handleCycleMode}
+        onUpdateModel={(model) => void ctrl.handleUpdateOptions({ model })}
+        onUpdateEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
+        onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
+        onOpenSettings={() => ctrl.setSettingsOpen((v) => !v)}
+      />
+
+      <CommandPalette
+        open={ctrl.paletteOpen}
+        workspaces={ctrl.workspaces}
+        sessions={ctrl.sessions}
+        models={ctrl.models}
+        onClose={() => ctrl.setPaletteOpen(false)}
+        onNewSession={() => void ctrl.handleNewSession()}
+        onSelectSession={(s) => void ctrl.handleSelectSession(s)}
+        onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
+        onSelectModel={(model) => void ctrl.handleUpdateOptions({ model })}
+        onSelectEffort={(effort) => void ctrl.handleUpdateOptions({ effort })}
+        onSelectMode={(mode) => void ctrl.handleUpdateOptions({ mode })}
+        onToggleSidebar={ctrl.toggleSidebar}
+        onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
+        onOpenSettings={() => ctrl.setSettingsOpen(true)}
+      />
+    </div>
   );
 }

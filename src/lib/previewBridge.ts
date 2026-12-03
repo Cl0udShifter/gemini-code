@@ -1,0 +1,490 @@
+import type {
+  AgyHealthStatus,
+  EffortLevel,
+  ExecutionMode,
+  ModelOption,
+  PermissionDecision,
+  PermissionRequest,
+  SessionErrorEvent,
+  SessionState,
+  SessionSummary,
+  StderrLineEvent,
+  TextDeltaEvent,
+  ToolUpdateEvent,
+  TurnCompleteEvent,
+  UsageUpdateEvent,
+  Workspace,
+} from "./ipc";
+
+// Strictly isolated browser preview harness: only executes when `window.__TAURI_INTERNALS__`
+// is absent (e.g. `vite dev` visual inspection in a browser). Inside Tauri, real IPC runs.
+
+export interface CoreEventHandlers {
+  onSessionState?: (payload: SessionState) => void;
+  onTextDelta?: (payload: TextDeltaEvent) => void;
+  onToolUpdate?: (payload: ToolUpdateEvent) => void;
+  onPermissionRequest?: (payload: PermissionRequest) => void;
+  onUsageUpdate?: (payload: UsageUpdateEvent) => void;
+  onTurnComplete?: (payload: TurnCompleteEvent) => void;
+  onStderrLine?: (payload: StderrLineEvent) => void;
+  onSessionError?: (payload: SessionErrorEvent) => void;
+}
+
+const listeners = new Set<CoreEventHandlers>();
+const preferences = new Map<string, string>();
+let activeSession: SessionState | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+let seedTimer: ReturnType<typeof setTimeout> | null = null;
+
+const PREVIEW_WORKSPACES: Workspace[] = [
+  {
+    id: "ws-gemini-code",
+    path: "C:\\Users\\Daniel\\Desktop\\meus projetos\\Gemini-code",
+    label: "Gemini-code",
+    lastOpenedAt: Date.now() - 120_000,
+  },
+  {
+    id: "ws-acp-bridge",
+    path: "C:\\Users\\Daniel\\Desktop\\meus projetos\\rust-acp-bridge",
+    label: "rust-acp-bridge",
+    lastOpenedAt: Date.now() - 86_400_000,
+  },
+];
+
+const PREVIEW_SESSIONS: SessionSummary[] = [
+  {
+    conversationId: "conv-stderr-classifier",
+    workspaceId: "ws-gemini-code",
+    title: "Refactor stderr auth classifier",
+    pinned: true,
+    updatedAt: Date.now() - 60_000,
+    usage: {
+      inputTokens: 4820,
+      outputTokens: 612,
+      thinkingTokens: 1240,
+      cacheReadTokens: 3100,
+      totalTokens: 6672,
+    },
+  },
+  {
+    conversationId: "conv-permission-ipc",
+    workspaceId: "ws-gemini-code",
+    title: "Wire permission gate IPC events",
+    pinned: true,
+    updatedAt: Date.now() - 7_200_000,
+    usage: {
+      inputTokens: 10200,
+      outputTokens: 2140,
+      thinkingTokens: 1950,
+      cacheReadTokens: 6400,
+      totalTokens: 14290,
+    },
+  },
+  {
+    conversationId: "conv-sqlite-cache",
+    workspaceId: "ws-gemini-code",
+    title: "Fix SQLite token cache migration",
+    pinned: false,
+    updatedAt: Date.now() - 86_400_000,
+    usage: {
+      inputTokens: 6104,
+      outputTokens: 1800,
+      thinkingTokens: 1200,
+      cacheReadTokens: 2800,
+      totalTokens: 9104,
+    },
+  },
+];
+
+const PREVIEW_MODELS: ModelOption[] = [
+  { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", supportsEffort: true },
+  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", supportsEffort: true },
+  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash", supportsEffort: false },
+];
+
+const SAMPLE_DIFF = [
+  "@@ -41,8 +41,15 @@",
+  " pub fn classify_stderr(line: &str) -> Option<ErrorCode> {",
+  "     let lower = line.to_ascii_lowercase();",
+  "-    if lower.contains(\"not logged in\") {",
+  "-        return Some(ErrorCode::AgyNotAuthenticated);",
+  "-    }",
+  "+    let auth_markers = [",
+  "+        \"not logged in\",",
+  "+        \"token expired\",",
+  "+        \"re-authenticate\",",
+  "+    ];",
+  "+    if auth_markers.iter().any(|m| lower.contains(m)) {",
+  "+        return Some(ErrorCode::AgyNotAuthenticated);",
+  "+    }",
+  "     if lower.contains(\"unknown command\") && lower.contains(\"acp\") {",
+  "         return Some(ErrorCode::AgyVersionUnsupported);",
+  "     }",
+  "     None",
+  " }",
+].join("\n");
+
+function getPreviewScenario(): string {
+  if (typeof window === "undefined") return "default";
+  return new URLSearchParams(window.location.search).get("preview") ?? "default";
+}
+
+function emit<K extends keyof CoreEventHandlers>(
+  key: K,
+  payload: Parameters<NonNullable<CoreEventHandlers[K]>>[0]
+) {
+  for (const listener of listeners) {
+    const fn = listener[key];
+    if (fn) {
+      (fn as (arg: typeof payload) => void)(payload);
+    }
+  }
+}
+
+export function subscribePreviewEvents(handlers: CoreEventHandlers): () => void {
+  listeners.add(handlers);
+  return () => {
+    listeners.delete(handlers);
+  };
+}
+
+export async function previewCheckHealth(overridePath?: string | null): Promise<AgyHealthStatus> {
+  const scenario = getPreviewScenario();
+  if (scenario === "health-not-found" && !overridePath) {
+    return {
+      found: false,
+      binaryPath: null,
+      version: null,
+      acpSupported: false,
+      authenticated: false,
+      errorCode: "AGY_NOT_FOUND",
+      errorMessage: "Antigravity CLI (agy) was not found on PATH or at the configured path.",
+    };
+  }
+  if (scenario === "health-auth") {
+    return {
+      found: true,
+      binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
+      version: "1.5.14",
+      acpSupported: true,
+      authenticated: false,
+      errorCode: "AGY_NOT_AUTHENTICATED",
+      errorMessage: "Authentication required. Run `agy` or `agy acp --login` in a terminal.",
+    };
+  }
+  if (scenario === "health-version") {
+    return {
+      found: true,
+      binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
+      version: "0.9.1",
+      acpSupported: false,
+      authenticated: true,
+      errorCode: "AGY_VERSION_UNSUPPORTED",
+      errorMessage: "Installed agy version does not support `agy acp`. Run `agy update`.",
+    };
+  }
+  return {
+    found: true,
+    binaryPath: overridePath || "C:\\Program Files\\Antigravity\\agy.exe",
+    version: "1.5.14",
+    acpSupported: true,
+    authenticated: true,
+    errorCode: null,
+    errorMessage: null,
+  };
+}
+
+export async function previewGetPreference(key: string): Promise<string | null> {
+  return preferences.get(key) ?? null;
+}
+
+export async function previewSetPreference(key: string, valueJson: string): Promise<void> {
+  preferences.set(key, valueJson);
+}
+
+export async function previewListWorkspaces(): Promise<Workspace[]> {
+  if (getPreviewScenario() === "no-workspaces") return [];
+  return [...PREVIEW_WORKSPACES];
+}
+
+export async function previewAddWorkspace(path: string, label?: string): Promise<Workspace> {
+  const clean = path.trim();
+  if (!clean) {
+    throw { code: "INVALID_INPUT", message: "Workspace path cannot be empty", details: null };
+  }
+  const derived = label?.trim() || clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+  const ws: Workspace = {
+    id: `ws-${Date.now()}`,
+    path: clean,
+    label: derived,
+    lastOpenedAt: Date.now(),
+  };
+  PREVIEW_WORKSPACES.unshift(ws);
+  return ws;
+}
+
+export async function previewRemoveWorkspace(workspaceId: string): Promise<void> {
+  const idx = PREVIEW_WORKSPACES.findIndex((w) => w.id === workspaceId);
+  if (idx >= 0) PREVIEW_WORKSPACES.splice(idx, 1);
+}
+
+export async function previewListSessions(workspaceId?: string): Promise<SessionSummary[]> {
+  if (getPreviewScenario() === "empty" || getPreviewScenario() === "no-workspaces") {
+    return [];
+  }
+  if (!workspaceId) return [...PREVIEW_SESSIONS];
+  return PREVIEW_SESSIONS.filter((s) => s.workspaceId === workspaceId);
+}
+
+export async function previewListModels(): Promise<ModelOption[]> {
+  return [...PREVIEW_MODELS];
+}
+
+export async function previewStartSession(input: {
+  workspacePath: string;
+  conversationId?: string;
+  model?: string;
+  effort?: EffortLevel;
+  mode?: ExecutionMode;
+}): Promise<SessionState> {
+  const scenario = getPreviewScenario();
+  const isSeeded =
+    scenario === "default" &&
+    (input.conversationId === "conv-stderr-classifier" || !input.conversationId);
+
+  const sessionId = `sess-${Date.now()}`;
+  const state: SessionState = {
+    sessionId,
+    conversationId: input.conversationId ?? `conv-${Date.now()}`,
+    workspacePath: input.workspacePath,
+    status: isSeeded ? "awaiting_permission" : scenario === "error-crash" ? "error" : "idle",
+    model: input.model ?? "gemini-2.5-pro",
+    effort: input.effort ?? "high",
+    mode: input.mode ?? "default",
+    usage: isSeeded
+      ? {
+          inputTokens: 4820,
+          outputTokens: 612,
+          thinkingTokens: 1240,
+          cacheReadTokens: 3100,
+          totalTokens: 6672,
+        }
+      : {
+          inputTokens: 0,
+          outputTokens: 0,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 0,
+        },
+  };
+  activeSession = state;
+
+  if (seedTimer) {
+    clearTimeout(seedTimer);
+    seedTimer = null;
+  }
+
+  seedTimer = setTimeout(() => {
+    seedTimer = null;
+    if (!activeSession || activeSession.sessionId !== sessionId) return;
+    emit("onStderrLine", {
+      sessionId,
+      line: `spawned hidden agy acp (CREATE_NO_WINDOW) cwd=${input.workspacePath}`,
+      timestamp: Date.now() - 4000,
+    });
+    emit("onStderrLine", {
+      sessionId,
+      line: "acp handshake ok: agy 1.5.14, protocol=2.0, auth=valid",
+      timestamp: Date.now() - 3200,
+    });
+
+    if (scenario === "error-crash") {
+      emit("onSessionError", {
+        sessionId,
+        error: {
+          code: "AGY_PROCESS_CRASHED",
+          message: "agy acp stdout closed unexpectedly (exit code 101)",
+          details: "thread 'main' panicked while reading stdin pipe",
+        },
+      });
+      return;
+    }
+
+    if (isSeeded) {
+      const turnId = "turn-preview-1";
+      emit("onTextDelta", {
+        sessionId,
+        turnId,
+        isThinking: true,
+        delta:
+          "1. Inspecionei src-tauri/src/agy/mod.rs: o matcher atual verifica apenas \"not logged in\".\n2. Vou incluir \"token expired\" e \"re-authenticate\" mantendo case-insensitive sem quebrar AGY_VERSION_UNSUPPORTED.",
+      });
+      emit("onToolUpdate", {
+        sessionId,
+        turnId,
+        tool: {
+          callId: "call-read-1",
+          name: "read_file",
+          status: "done",
+          parameters: { path: "src-tauri/src/agy/mod.rs" },
+          output: "pub fn classify_stderr(line: &str) -> Option<ErrorCode> { ... }",
+          diff: null,
+          error: null,
+          durationMs: 38,
+        },
+      });
+      emit("onTextDelta", {
+        sessionId,
+        turnId,
+        isThinking: false,
+        delta:
+          "Identifiquei o matcher em `src-tauri/src/agy/mod.rs`. Preparei a atualizacao para reconhecer expiracao de token como `AGY_NOT_AUTHENTICATED` e aguardo sua confirmacao antes de gravar o patch.",
+      });
+      emit("onPermissionRequest", {
+        requestId: "req-preview-91a4",
+        sessionId,
+        toolName: "edit_file",
+        summary: "Aplicar patch em src-tauri/src/agy/mod.rs",
+        parameters: { path: "src-tauri/src/agy/mod.rs" },
+        diff: {
+          path: "src-tauri/src/agy/mod.rs",
+          hunks: SAMPLE_DIFF,
+          additions: 8,
+          deletions: 3,
+        },
+      });
+      emit("onStderrLine", {
+        sessionId,
+        line: "WARN acp tool_call edit_file awaiting explicit user permission (req-preview-91a4)",
+        timestamp: Date.now() - 500,
+      });
+    }
+  }, 40);
+
+  return state;
+}
+
+export async function previewCloseSession(): Promise<void> {
+  if (pendingTimer) clearTimeout(pendingTimer);
+  if (seedTimer) clearTimeout(seedTimer);
+  pendingTimer = null;
+  seedTimer = null;
+  activeSession = null;
+}
+
+export async function previewSendPrompt(input: {
+  sessionId: string;
+  text: string;
+}): Promise<void> {
+  if (!activeSession || activeSession.sessionId !== input.sessionId) {
+    throw { code: "SESSION_NOT_FOUND", message: "Session not found", details: input.sessionId };
+  }
+  const turnId = `turn-${Date.now()}`;
+  activeSession = { ...activeSession, status: "running" };
+  emit("onSessionState", activeSession);
+
+  pendingTimer = setTimeout(() => {
+    if (!activeSession) return;
+    emit("onTextDelta", {
+      sessionId: activeSession.sessionId,
+      turnId,
+      isThinking: true,
+      delta: `Analisando solicitacao: "${input.text.slice(0, 72)}"`,
+    });
+    emit("onTextDelta", {
+      sessionId: activeSession.sessionId,
+      turnId,
+      isThinking: false,
+      delta: `Recebido no modo preview: \`${input.text}\`. No aplicativo Tauri nativo, este prompt e enviado diretamente ao processo oculto \`agy acp\`.`,
+    });
+    const nextUsage = {
+      inputTokens: activeSession.usage.inputTokens + 320,
+      outputTokens: activeSession.usage.outputTokens + 95,
+      thinkingTokens: activeSession.usage.thinkingTokens + 140,
+      cacheReadTokens: activeSession.usage.cacheReadTokens + 200,
+      totalTokens: activeSession.usage.totalTokens + 555,
+    };
+    activeSession = { ...activeSession, status: "idle", usage: nextUsage };
+    emit("onUsageUpdate", { sessionId: activeSession.sessionId, usage: nextUsage });
+    emit("onSessionState", activeSession);
+    emit("onTurnComplete", {
+      sessionId: activeSession.sessionId,
+      turnId,
+      status: "success",
+      durationMs: 420,
+    });
+  }, 260);
+}
+
+export async function previewCancelTurn(sessionId: string): Promise<void> {
+  if (pendingTimer) clearTimeout(pendingTimer);
+  if (activeSession && activeSession.sessionId === sessionId) {
+    activeSession = { ...activeSession, status: "idle" };
+    emit("onSessionState", activeSession);
+    emit("onTurnComplete", {
+      sessionId,
+      turnId: "cancelled",
+      status: "cancelled",
+      durationMs: 120,
+    });
+  }
+}
+
+export async function previewRespondPermission(input: {
+  sessionId: string;
+  requestId: string;
+  decision: PermissionDecision;
+}): Promise<void> {
+  if (!activeSession || activeSession.sessionId !== input.sessionId) return;
+  const turnId = "turn-preview-1";
+  activeSession = { ...activeSession, status: "running" };
+  emit("onSessionState", activeSession);
+
+  setTimeout(() => {
+    if (!activeSession) return;
+    emit("onToolUpdate", {
+      sessionId: activeSession.sessionId,
+      turnId,
+      tool: {
+        callId: input.requestId,
+        name: "edit_file",
+        status: input.decision === "allow_once" ? "done" : "denied",
+        parameters: { path: "src-tauri/src/agy/mod.rs" },
+        output:
+          input.decision === "allow_once"
+            ? "Patch aplicado em src-tauri/src/agy/mod.rs (+8 -3)"
+            : null,
+        diff: null,
+        error: input.decision === "deny" ? "Permissao negada pelo usuario" : null,
+        durationMs: 64,
+      },
+    });
+    activeSession = { ...activeSession, status: "idle" };
+    emit("onSessionState", activeSession);
+    emit("onTurnComplete", {
+      sessionId: activeSession.sessionId,
+      turnId,
+      status: "success",
+      durationMs: 640,
+    });
+  }, 180);
+}
+
+export async function previewUpdateOptions(input: {
+  sessionId: string;
+  model?: string;
+  effort?: EffortLevel;
+  mode?: ExecutionMode;
+}): Promise<SessionState> {
+  if (!activeSession || activeSession.sessionId !== input.sessionId) {
+    throw { code: "SESSION_NOT_FOUND", message: "Session not found", details: input.sessionId };
+  }
+  activeSession = {
+    ...activeSession,
+    model: input.model ?? activeSession.model,
+    effort: input.effort ?? activeSession.effort,
+    mode: input.mode ?? activeSession.mode,
+  };
+  emit("onSessionState", activeSession);
+  return activeSession;
+}

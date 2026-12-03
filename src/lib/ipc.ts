@@ -1,4 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { isTauriRuntime } from "./desktop";
+import {
+  previewAddWorkspace,
+  previewCancelTurn,
+  previewCheckHealth,
+  previewCloseSession,
+  previewGetPreference,
+  previewListModels,
+  previewListSessions,
+  previewListWorkspaces,
+  previewRemoveWorkspace,
+  previewRespondPermission,
+  previewSendPrompt,
+  previewSetPreference,
+  previewStartSession,
+  previewUpdateOptions,
+  subscribePreviewEvents,
+  type CoreEventHandlers,
+} from "./previewBridge";
 
 export const AGY_EVENTS = {
   SESSION_STATE: "agy://session-state",
@@ -9,6 +29,14 @@ export const AGY_EVENTS = {
   TURN_COMPLETE: "agy://turn-complete",
   STDERR_LINE: "agy://stderr-line",
   SESSION_ERROR: "agy://session-error",
+} as const;
+
+export const PREF_KEYS = {
+  AGY_BINARY_PATH: "agy_binary_path",
+  SIDEBAR_OPEN: "ui_sidebar_open",
+  DEFAULT_MODEL: "ui_default_model",
+  DEFAULT_EFFORT: "ui_default_effort",
+  DEFAULT_MODE: "ui_default_mode",
 } as const;
 
 export type ErrorCode =
@@ -42,6 +70,21 @@ export interface AgyHealthStatus {
 
 export type ExecutionMode = "default" | "accept-edits" | "auto" | "plan";
 export type EffortLevel = "low" | "medium" | "high" | "extra" | "max";
+
+export const EXECUTION_MODES: readonly ExecutionMode[] = [
+  "default",
+  "accept-edits",
+  "plan",
+  "auto",
+];
+
+export const EFFORT_LEVELS: readonly EffortLevel[] = [
+  "low",
+  "medium",
+  "high",
+  "extra",
+  "max",
+];
 
 export interface Workspace {
   id: string;
@@ -128,15 +171,61 @@ export interface ModelOption {
   supportsEffort: boolean;
 }
 
+export interface UpdateStatus {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string | null;
+  publishedAt: string | null;
+}
+
+export interface TextDeltaEvent {
+  sessionId: string;
+  turnId: string;
+  delta: string;
+  isThinking: boolean;
+}
+
+export interface ToolUpdateEvent {
+  sessionId: string;
+  turnId: string;
+  tool: ToolCallState;
+}
+
+export interface UsageUpdateEvent {
+  sessionId: string;
+  usage: TokenUsage;
+}
+
+export interface TurnCompleteEvent {
+  sessionId: string;
+  turnId: string;
+  status: "success" | "cancelled" | "error";
+  durationMs: number;
+}
+
+export interface StderrLineEvent {
+  sessionId: string | null;
+  line: string;
+  timestamp: number;
+}
+
+export interface SessionErrorEvent {
+  sessionId: string;
+  error: ErrorPayload;
+}
+
 export async function checkAgyHealth(
   overridePath?: string | null
 ): Promise<AgyHealthStatus> {
+  if (!isTauriRuntime()) return previewCheckHealth(overridePath);
   return invoke<AgyHealthStatus>("check_agy_health", {
     overridePath: overridePath ?? null,
   });
 }
 
 export async function getUiPreference(key: string): Promise<string | null> {
+  if (!isTauriRuntime()) return previewGetPreference(key);
   return invoke<string | null>("get_ui_preference", { key });
 }
 
@@ -144,10 +233,12 @@ export async function setUiPreference(
   key: string,
   valueJson: string
 ): Promise<void> {
+  if (!isTauriRuntime()) return previewSetPreference(key, valueJson);
   return invoke<void>("set_ui_preference", { key, valueJson });
 }
 
 export async function listWorkspaces(): Promise<Workspace[]> {
+  if (!isTauriRuntime()) return previewListWorkspaces();
   return invoke<Workspace[]>("list_workspaces");
 }
 
@@ -155,16 +246,19 @@ export async function addWorkspace(
   path: string,
   label?: string
 ): Promise<Workspace> {
+  if (!isTauriRuntime()) return previewAddWorkspace(path, label);
   return invoke<Workspace>("add_workspace", { path, label: label ?? null });
 }
 
 export async function removeWorkspace(workspaceId: string): Promise<void> {
+  if (!isTauriRuntime()) return previewRemoveWorkspace(workspaceId);
   return invoke<void>("remove_workspace", { workspaceId });
 }
 
 export async function listSessions(
   workspaceId?: string
 ): Promise<SessionSummary[]> {
+  if (!isTauriRuntime()) return previewListSessions(workspaceId);
   return invoke<SessionSummary[]>("list_sessions", {
     workspaceId: workspaceId ?? null,
   });
@@ -177,6 +271,7 @@ export async function startSession(input: {
   effort?: EffortLevel;
   mode?: ExecutionMode;
 }): Promise<SessionState> {
+  if (!isTauriRuntime()) return previewStartSession(input);
   return invoke<SessionState>("start_session", {
     workspacePath: input.workspacePath,
     conversationId: input.conversationId ?? null,
@@ -187,6 +282,7 @@ export async function startSession(input: {
 }
 
 export async function closeSession(sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) return previewCloseSession();
   return invoke<void>("close_session", { sessionId });
 }
 
@@ -195,6 +291,7 @@ export async function sendPrompt(input: {
   text: string;
   attachments?: string[];
 }): Promise<void> {
+  if (!isTauriRuntime()) return previewSendPrompt(input);
   return invoke<void>("send_prompt", {
     sessionId: input.sessionId,
     text: input.text,
@@ -203,6 +300,7 @@ export async function sendPrompt(input: {
 }
 
 export async function cancelTurn(sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) return previewCancelTurn(sessionId);
   return invoke<void>("cancel_turn", { sessionId });
 }
 
@@ -211,6 +309,7 @@ export async function respondPermission(input: {
   requestId: string;
   decision: PermissionDecision;
 }): Promise<void> {
+  if (!isTauriRuntime()) return previewRespondPermission(input);
   return invoke<void>("respond_permission", input);
 }
 
@@ -220,6 +319,7 @@ export async function updateSessionOptions(input: {
   effort?: EffortLevel;
   mode?: ExecutionMode;
 }): Promise<SessionState> {
+  if (!isTauriRuntime()) return previewUpdateOptions(input);
   return invoke<SessionState>("update_session_options", {
     sessionId: input.sessionId,
     model: input.model ?? null,
@@ -229,7 +329,80 @@ export async function updateSessionOptions(input: {
 }
 
 export async function listModels(): Promise<ModelOption[]> {
+  if (!isTauriRuntime()) return previewListModels();
   return invoke<ModelOption[]>("list_models");
+}
+
+export async function subscribeCoreEvents(
+  handlers: CoreEventHandlers
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return subscribePreviewEvents(handlers);
+  }
+
+  const unlisteners: UnlistenFn[] = [];
+  if (handlers.onSessionState) {
+    const fn = handlers.onSessionState;
+    unlisteners.push(
+      await listen<SessionState>(AGY_EVENTS.SESSION_STATE, (e) => fn(e.payload))
+    );
+  }
+  if (handlers.onTextDelta) {
+    const fn = handlers.onTextDelta;
+    unlisteners.push(
+      await listen<TextDeltaEvent>(AGY_EVENTS.TEXT_DELTA, (e) => fn(e.payload))
+    );
+  }
+  if (handlers.onToolUpdate) {
+    const fn = handlers.onToolUpdate;
+    unlisteners.push(
+      await listen<ToolUpdateEvent>(AGY_EVENTS.TOOL_UPDATE, (e) => fn(e.payload))
+    );
+  }
+  if (handlers.onPermissionRequest) {
+    const fn = handlers.onPermissionRequest;
+    unlisteners.push(
+      await listen<PermissionRequest>(AGY_EVENTS.PERMISSION_REQUEST, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onUsageUpdate) {
+    const fn = handlers.onUsageUpdate;
+    unlisteners.push(
+      await listen<UsageUpdateEvent>(AGY_EVENTS.USAGE_UPDATE, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onTurnComplete) {
+    const fn = handlers.onTurnComplete;
+    unlisteners.push(
+      await listen<TurnCompleteEvent>(AGY_EVENTS.TURN_COMPLETE, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onStderrLine) {
+    const fn = handlers.onStderrLine;
+    unlisteners.push(
+      await listen<StderrLineEvent>(AGY_EVENTS.STDERR_LINE, (e) => fn(e.payload))
+    );
+  }
+  if (handlers.onSessionError) {
+    const fn = handlers.onSessionError;
+    unlisteners.push(
+      await listen<SessionErrorEvent>(AGY_EVENTS.SESSION_ERROR, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+
+  return () => {
+    for (const unlisten of unlisteners) {
+      unlisten();
+    }
+  };
 }
 
 export function formatAgySummary(status: AgyHealthStatus): string {
@@ -240,4 +413,8 @@ export function formatAgySummary(status: AgyHealthStatus): string {
   return status.authenticated
     ? `agy ${version} (ready)`
     : `agy ${version} (auth required)`;
+}
+
+export function formatNumber(n: number): string {
+  return n.toLocaleString("en-US");
 }
