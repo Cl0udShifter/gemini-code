@@ -1,6 +1,6 @@
 [package]
 name = "gemini-code"
-version = "0.2.3"
+version = "0.3.0"
 description = "Windows desktop UI for the official Antigravity CLI (agy)"
 authors = ["Cl0udShifter"]
 license = "MIT"
