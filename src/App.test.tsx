@@ -319,8 +319,8 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
 
     expect(container.textContent).toContain("Model Usage · agy usage");
     expect(container.textContent).toContain("Gemini Models");
-    expect(container.textContent).toContain("66% restante");
-    expect(container.textContent).toContain("22% restante");
+    expect(container.textContent).toContain("66%");
+    expect(container.textContent).toContain("22%");
     expect(container.textContent).toContain("Claude and GPT models");
     expect(container.textContent).toContain("20,320");
 

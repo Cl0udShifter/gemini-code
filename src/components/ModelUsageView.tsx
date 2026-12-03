@@ -44,17 +44,45 @@ function formatClockTime(epochMs: number): string {
   });
 }
 
-function formatResetTimestamp(iso: string | null): string | null {
-  if (!iso) return null;
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleString("pt-BR", {
+export function cleanGroupDescription(raw: string): string {
+  return raw.replace(/^Models within this group:\s*/i, "").trim();
+}
+
+export function formatBucketReset(
+  resetTime: string | null,
+  nowMs = Date.now()
+): { relative: string; absolute: string } | null {
+  if (!resetTime) return null;
+  const parsed = new Date(resetTime);
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() < 2000) {
+    return null;
+  }
+
+  const diffMs = parsed.getTime() - nowMs;
+  let relative = "em breve";
+  if (diffMs > 60_000) {
+    const totalMins = Math.round(diffMs / 60_000);
+    const days = Math.floor(totalMins / (60 * 24));
+    const hours = Math.floor((totalMins % (60 * 24)) / 60);
+    const mins = totalMins % 60;
+    if (days > 0) {
+      relative = hours > 0 ? `em ${days}d ${hours}h` : `em ${days}d`;
+    } else if (hours > 0) {
+      relative = mins > 0 ? `em ${hours}h ${mins}m` : `em ${hours}h`;
+    } else {
+      relative = `em ${mins}m`;
+    }
+  }
+
+  const absolute = parsed.toLocaleString("pt-BR", {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   });
+
+  return { relative, absolute };
 }
 
 function sortBuckets(buckets: QuotaBucket[]): QuotaBucket[] {
@@ -62,10 +90,10 @@ function sortBuckets(buckets: QuotaBucket[]): QuotaBucket[] {
   return [...buckets].sort((a, b) => rank(a.window) - rank(b.window));
 }
 
-function windowBadge(window: string): string {
-  if (window === "5h") return "[5H]";
-  if (window === "weekly") return "[SEMANAL]";
-  return `[${window.toUpperCase()}]`;
+function bucketLabel(bucket: QuotaBucket): { tag: string; title: string } {
+  if (bucket.window === "5h") return { tag: "[5H]", title: "Janela 5h" };
+  if (bucket.window === "weekly") return { tag: "[SEMANAL]", title: "Semanal" };
+  return { tag: `[${bucket.window.toUpperCase()}]`, title: bucket.name };
 }
 
 export function findLowestQuotaBucket(
@@ -135,14 +163,14 @@ export function ModelUsageView({
                   className="text-[11px] font-semibold"
                   style={{ color: "var(--accent-amber)" }}
                 >
-                  [CACHE STALE]
+                  [STALE]
                 </span>
               ) : null}
             </div>
             <div className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
               {quota
-                ? `Cotas atualizadas as ${formatClockTime(quota.fetchedAt)} (cache 5 min)`
-                : "Cotas oficiais (5h / semanal) e ledger local de tokens"}
+                ? `Atualizado as ${formatClockTime(quota.fetchedAt)}`
+                : "Cotas 5h / semanal e uso local"}
             </div>
           </div>
 
@@ -168,20 +196,14 @@ export function ModelUsageView({
 
         {/* Official Account Quotas */}
         <section className="space-y-3" aria-labelledby="usage-quotas-title">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2
-              id="usage-quotas-title"
-              className="m-0 text-[12px] font-semibold tracking-[0.04em]"
-              style={{ color: "var(--fg-muted)" }}
-            >
-              COTAS OFICIAIS DA CONTA (5H E SEMANAL)
-            </h2>
-            {quota?.description ? (
-              <span className="text-[12px]" style={{ color: "var(--fg-subtle)" }}>
-                {quota.description}
-              </span>
-            ) : null}
-          </div>
+          <h2
+            id="usage-quotas-title"
+            className="m-0 text-[12px] font-semibold tracking-[0.04em]"
+            style={{ color: "var(--fg-muted)" }}
+            title={quota?.description ?? undefined}
+          >
+            COTAS OFICIAIS
+          </h2>
 
           {quotaError ? (
             <div
@@ -196,7 +218,7 @@ export function ModelUsageView({
               <div className="space-y-0.5 min-w-0">
                 <div className="font-semibold">
                   {quota
-                    ? "Exibindo ultimo cache de cotas (falha ao consultar agy usage)"
+                    ? "Usando cache anterior (falha ao consultar agy usage)"
                     : describeError(quotaError).title}{" "}
                   <span
                     className="text-[11px] font-normal"
@@ -234,16 +256,18 @@ export function ModelUsageView({
               }}
             >
               <div style={{ color: "var(--fg-primary)" }}>
-                Nenhuma cota oficial retornada pelo `agy usage --json`.
+                Nenhuma cota retornada pelo `agy usage --json`.
               </div>
               <div className="text-[12px]">
-                Verifique sua autenticacao no `agy` ou clique em Refresh para tentar novamente.
+                Verifique sua autenticacao no `agy` ou clique em Refresh.
               </div>
             </div>
           ) : (
             <div className="space-y-3">
               {quota.groups.map((group) => {
                 const orderedBuckets = sortBuckets(group.buckets);
+                const modelsSummary = cleanGroupDescription(group.description);
+
                 return (
                   <div
                     key={group.name}
@@ -254,18 +278,19 @@ export function ModelUsageView({
                     }}
                   >
                     <div
-                      className="pb-2.5 flex flex-wrap items-baseline justify-between gap-2"
+                      className="pb-2 flex items-baseline justify-between gap-4"
                       style={{ borderBottom: "1px solid var(--border-subtle)" }}
                     >
-                      <span className="text-[14px] font-semibold">
+                      <span className="text-[14px] font-semibold shrink-0">
                         {group.name}
                       </span>
-                      {group.description ? (
+                      {modelsSummary ? (
                         <span
-                          className="text-[12px]"
-                          style={{ color: "var(--fg-muted)" }}
+                          className="text-[11.5px] truncate"
+                          style={{ color: "var(--fg-subtle)" }}
+                          title={modelsSummary}
                         >
-                          {group.description}
+                          {modelsSummary}
                         </span>
                       ) : null}
                     </div>
@@ -275,7 +300,8 @@ export function ModelUsageView({
                         const frac = clampFraction(bucket.remainingFraction);
                         const pct = Math.round(frac * 100);
                         const barColor = quotaColor(frac);
-                        const localReset = formatResetTimestamp(bucket.resetTime);
+                        const lbl = bucketLabel(bucket);
+                        const reset = formatBucketReset(bucket.resetTime);
 
                         return (
                           <div
@@ -292,28 +318,27 @@ export function ModelUsageView({
                                   className="text-[11px] font-semibold shrink-0"
                                   style={{ color: barColor }}
                                 >
-                                  {windowBadge(bucket.window)}
+                                  {lbl.tag}
                                 </span>
                                 <span
                                   className="text-[12.5px] truncate"
                                   style={{ color: "var(--fg-secondary)" }}
-                                  title={bucket.name}
                                 >
-                                  {bucket.name}
+                                  {lbl.title}
                                 </span>
                               </div>
                               <span
                                 className="text-[14px] font-semibold shrink-0"
                                 style={{ color: barColor }}
                               >
-                                {pct}% restante
+                                {pct}%
                               </span>
                             </div>
 
                             {/* Flat 6px TUI progress bar */}
                             <div
                               role="progressbar"
-                              aria-label={`${group.name} ${bucket.name}`}
+                              aria-label={`${group.name} ${lbl.title}`}
                               aria-valuenow={pct}
                               aria-valuemin={0}
                               aria-valuemax={100}
@@ -333,13 +358,16 @@ export function ModelUsageView({
                               className="flex items-center justify-between gap-2 text-[11.5px]"
                               style={{ color: "var(--fg-muted)" }}
                             >
-                              <span>{bucket.description || "Sem previsao de reset"}</span>
-                              {localReset ? (
+                              <span className="truncate">
+                                {reset ? `Renova ${reset.relative}` : "Disponivel"}
+                              </span>
+                              {reset ? (
                                 <span
+                                  className="shrink-0 whitespace-nowrap"
                                   style={{ color: "var(--fg-subtle)" }}
                                   title={bucket.resetTime ?? undefined}
                                 >
-                                  reset {localReset}
+                                  {reset.absolute}
                                 </span>
                               ) : null}
                             </div>
@@ -357,18 +385,13 @@ export function ModelUsageView({
         {/* Local SQLite Token Ledger by Model Family */}
         <section className="space-y-3" aria-labelledby="usage-local-title">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2
-                id="usage-local-title"
-                className="m-0 text-[12px] font-semibold tracking-[0.04em]"
-                style={{ color: "var(--fg-muted)" }}
-              >
-                LEDGER LOCAL DE TOKENS (SQLITE · POR FAMILIA)
-              </h2>
-              <div className="text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
-                Turnos registrados localmente neste computador
-              </div>
-            </div>
+            <h2
+              id="usage-local-title"
+              className="m-0 text-[12px] font-semibold tracking-[0.04em]"
+              style={{ color: "var(--fg-muted)" }}
+            >
+              LEDGER LOCAL
+            </h2>
 
             <div
               className="inline-flex rounded-[3px] p-0.5"
@@ -381,8 +404,8 @@ export function ModelUsageView({
             >
               {(
                 [
-                  ["5h", "Janela 5h"],
-                  ["weekly", "Semanal (7d)"],
+                  ["5h", "5h"],
+                  ["weekly", "Semanal"],
                 ] as const
               ).map(([key, label]) => {
                 const active = ledgerWindow === key;
@@ -418,7 +441,7 @@ export function ModelUsageView({
           >
             {localByFamily.length === 0 ? (
               <div className="p-4 text-[12.5px]" style={{ color: "var(--fg-muted)" }}>
-                Nenhum turno registrado no ledger local ainda.
+                Nenhum turno registrado localmente ainda.
               </div>
             ) : (
               <table className="w-full border-collapse text-[12.5px]">
