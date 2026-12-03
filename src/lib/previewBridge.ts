@@ -7,6 +7,7 @@ import type {
   HistoryItem,
   McpServerInfo,
   ModelOption,
+  NotificationPreferences,
   PermissionDecision,
   PermissionRequest,
   PluginInfo,
@@ -776,4 +777,26 @@ export async function previewUpdateCliSettings(
     exists: true,
     settings: { ...previewCliSettings },
   };
+}
+
+let previewNotificationPrefs: NotificationPreferences = {
+  enabled: true,
+  notifyOnPermission: true,
+  notifyOnLongTurn: true,
+  longTurnThresholdMs: 15_000,
+};
+
+export async function previewGetNotificationPreferences(): Promise<NotificationPreferences> {
+  return { ...previewNotificationPrefs };
+}
+
+export async function previewSetNotificationPreferences(
+  preferences: NotificationPreferences
+): Promise<NotificationPreferences> {
+  previewNotificationPrefs = { ...preferences };
+  return { ...previewNotificationPrefs };
+}
+
+export async function previewSendTestNotification(): Promise<void> {
+  // No-op in browser preview
 }

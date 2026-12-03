@@ -215,7 +215,7 @@ export interface SessionHistoryEvent {
 }
 ```
 
-### 3.4 In-App Updater
+### 3.4 In-App Updater & Desktop Notifications
 
 ```ts
 export interface UpdateStatus {
@@ -224,6 +224,13 @@ export interface UpdateStatus {
   latestVersion: string | null;
   releaseNotes: string | null;
   publishedAt: string | null;
+}
+
+export interface NotificationPreferences {
+  enabled: boolean; // default: true
+  notifyOnPermission: boolean; // default: true (immediate toast when main window is unfocused/minimized)
+  notifyOnLongTurn: boolean; // default: true (success/error turns >= longTurnThresholdMs; cancelled turns never notify)
+  longTurnThresholdMs: number; // default: 15000 (15 seconds)
 }
 ```
 
@@ -303,6 +310,9 @@ export interface ErrorPayload {
 | `get_session_context` | `{ sessionId: string }` | `SessionContextStatus` | Return live context window usage, alert level (75%/90%), and compaction counter for an active session |
 | `get_session_history` | `{ sessionId: string }` | `HistoryItem[]` | Return structured session transcript buffered from `agy acp` `session/load` replay plus turns sent in the active session (empty array if `agy` has no replayable turns) |
 | `compact_session` | `{ sessionId: string, instructions?: string }` | `void` | Explicitly trigger `/compact [instructions]` on the active ACP session (human-in-the-loop) |
+| `get_notification_preferences` | `void` | `NotificationPreferences` | Read Windows desktop notification preferences from SQLite (`ui_notification_preferences`) with defaults |
+| `set_notification_preferences` | `{ preferences: NotificationPreferences }` | `NotificationPreferences` | Persist Windows desktop notification preferences in SQLite |
+| `send_test_notification` | `void` | `void` | Immediately send a native Windows test toast via `tauri-plugin-notification` regardless of window focus |
 
 ## 6. Tauri Events (Core -> UI)
 

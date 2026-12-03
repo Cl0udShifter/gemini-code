@@ -5,9 +5,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use crate::core::{
-    now_unix_ms, LocalFamilyUsage, ModelFamily, SessionSummary, TokenUsage, Workspace,
+    now_unix_ms, LocalFamilyUsage, ModelFamily, NotificationPreferences, SessionSummary, TokenUsage,
+    Workspace,
 };
 use crate::error::{AppError, ErrorCode};
+
+pub const NOTIFICATION_PREFS_KEY: &str = "ui_notification_preferences";
 
 pub struct AppStore {
     conn: Mutex<Connection>,
@@ -127,6 +130,28 @@ impl AppStore {
         };
         let parsed = serde_json::from_str::<Option<String>>(&raw).unwrap_or(None);
         Ok(parsed.filter(|s| !s.trim().is_empty()))
+    }
+
+    pub fn get_notification_preferences(&self) -> Result<NotificationPreferences, AppError> {
+        let Some(raw) = self.get_preference(NOTIFICATION_PREFS_KEY)? else {
+            return Ok(NotificationPreferences::default());
+        };
+        Ok(serde_json::from_str::<NotificationPreferences>(&raw).unwrap_or_default())
+    }
+
+    pub fn set_notification_preferences(
+        &self,
+        prefs: &NotificationPreferences,
+    ) -> Result<NotificationPreferences, AppError> {
+        let json = serde_json::to_string(prefs).map_err(|err| {
+            AppError::with_details(
+                ErrorCode::InvalidInput,
+                "Failed to serialize notification preferences",
+                err.to_string(),
+            )
+        })?;
+        self.set_preference(NOTIFICATION_PREFS_KEY, &json)?;
+        Ok(prefs.clone())
     }
 
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, AppError> {
@@ -803,5 +828,22 @@ mod tests {
         let gpt = agg.iter().find(|x| x.family == ModelFamily::Gpt).unwrap();
         assert_eq!(gpt.turns_5h, 0);
         assert_eq!(gpt.turns_weekly, 0);
+    }
+
+    #[test]
+    fn roundtrips_notification_preferences_with_defaults() {
+        let store = AppStore::open_in_memory().unwrap();
+        let defaults = store.get_notification_preferences().unwrap();
+        assert_eq!(defaults, NotificationPreferences::default());
+
+        let custom = NotificationPreferences {
+            enabled: true,
+            notify_on_permission: true,
+            notify_on_long_turn: false,
+            long_turn_threshold_ms: 30_000,
+        };
+        let saved = store.set_notification_preferences(&custom).unwrap();
+        assert_eq!(saved, custom);
+        assert_eq!(store.get_notification_preferences().unwrap(), custom);
     }
 }

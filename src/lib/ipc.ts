@@ -7,6 +7,7 @@ import {
   previewCheckHealth,
   previewCloseSession,
   previewDeleteSession,
+  previewGetNotificationPreferences,
   previewGetPreference,
   previewGetSessionHistory,
   previewListAgents,
@@ -21,6 +22,8 @@ import {
   previewRenameSession,
   previewRespondPermission,
   previewSendPrompt,
+  previewSendTestNotification,
+  previewSetNotificationPreferences,
   previewSetPreference,
   previewStartSession,
   previewToggleMcpServer,
@@ -50,6 +53,7 @@ export const PREF_KEYS = {
   DEFAULT_MODEL: "ui_default_model",
   DEFAULT_EFFORT: "ui_default_effort",
   DEFAULT_MODE: "ui_default_mode",
+  NOTIFICATION_PREFERENCES: "ui_notification_preferences",
 } as const;
 
 export type ErrorCode =
@@ -270,6 +274,13 @@ export interface UpdateStatus {
   latestVersion: string | null;
   releaseNotes: string | null;
   publishedAt: string | null;
+}
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  notifyOnPermission: boolean;
+  notifyOnLongTurn: boolean;
+  longTurnThresholdMs: number;
 }
 
 export interface TextDeltaEvent {
@@ -699,6 +710,25 @@ export async function compactSession(input: {
     sessionId: input.sessionId,
     instructions: input.instructions ?? null,
   });
+}
+
+export async function getNotificationPreferences(): Promise<NotificationPreferences> {
+  if (!isTauriRuntime()) return previewGetNotificationPreferences();
+  return invoke<NotificationPreferences>("get_notification_preferences");
+}
+
+export async function setNotificationPreferences(
+  preferences: NotificationPreferences
+): Promise<NotificationPreferences> {
+  if (!isTauriRuntime()) return previewSetNotificationPreferences(preferences);
+  return invoke<NotificationPreferences>("set_notification_preferences", {
+    preferences,
+  });
+}
+
+export async function sendTestNotification(): Promise<void> {
+  if (!isTauriRuntime()) return previewSendTestNotification();
+  return invoke<void>("send_test_notification");
 }
 
 export async function subscribeCoreEvents(

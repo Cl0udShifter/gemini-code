@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::agy;
 use crate::agy::session_manager::{
@@ -10,10 +11,10 @@ use crate::agy::session_manager::{
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
     EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
-    PermissionDecision, PluginInfo, SessionContextStatus, SessionState, SessionSummary,
-    TokenUsage, Workspace,
+    NotificationPreferences, PermissionDecision, PluginInfo, SessionContextStatus, SessionState,
+    SessionSummary, TokenUsage, Workspace,
 };
-use crate::error::AppError;
+use crate::error::{AppError, ErrorCode};
 use crate::storage::AppStore;
 
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
@@ -405,4 +406,35 @@ pub async fn compact_session(
     instructions: Option<String>,
 ) -> Result<(), AppError> {
     manager.compact_session(&session_id, instructions).await
+}
+
+#[tauri::command]
+pub fn get_notification_preferences(
+    store: State<'_, Arc<AppStore>>,
+) -> Result<NotificationPreferences, AppError> {
+    store.get_notification_preferences()
+}
+
+#[tauri::command]
+pub fn set_notification_preferences(
+    store: State<'_, Arc<AppStore>>,
+    preferences: NotificationPreferences,
+) -> Result<NotificationPreferences, AppError> {
+    store.set_notification_preferences(&preferences)
+}
+
+#[tauri::command]
+pub fn send_test_notification(app: AppHandle) -> Result<(), AppError> {
+    app.notification()
+        .builder()
+        .title("Gemini Code")
+        .body("Windows desktop notifications are enabled.")
+        .show()
+        .map_err(|err| {
+            AppError::with_details(
+                ErrorCode::InvalidInput,
+                "Failed to display system notification",
+                err.to_string(),
+            )
+        })
 }

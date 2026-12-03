@@ -391,6 +391,100 @@ impl SessionContextStatus {
     }
 }
 
+pub const DEFAULT_LONG_TURN_THRESHOLD_MS: u64 = 15_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPreferences {
+    pub enabled: bool,
+    pub notify_on_permission: bool,
+    pub notify_on_long_turn: bool,
+    pub long_turn_threshold_ms: u64,
+}
+
+impl Default for NotificationPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            notify_on_permission: true,
+            notify_on_long_turn: true,
+            long_turn_threshold_ms: DEFAULT_LONG_TURN_THRESHOLD_MS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopNotification {
+    pub title: String,
+    pub body: String,
+}
+
+pub fn build_desktop_notification(
+    event: &CoreEvent,
+    prefs: &NotificationPreferences,
+    window_in_background: bool,
+) -> Option<DesktopNotification> {
+    if !prefs.enabled || !window_in_background {
+        return None;
+    }
+
+    match event {
+        CoreEvent::PermissionRequest(req) if prefs.notify_on_permission => {
+            let summary = truncate_chars(req.summary.trim(), 140);
+            let body = if summary.is_empty() {
+                format!("Tool `{}` requires your approval.", req.tool_name)
+            } else {
+                format!("{}: {}", req.tool_name, summary)
+            };
+            Some(DesktopNotification {
+                title: "Gemini Code: Approval required".to_string(),
+                body,
+            })
+        }
+        CoreEvent::TurnComplete(ev)
+            if prefs.notify_on_long_turn && ev.duration_ms >= prefs.long_turn_threshold_ms =>
+        {
+            let dur = format_duration_short(ev.duration_ms);
+            match ev.status {
+                TurnCompleteStatus::Success => Some(DesktopNotification {
+                    title: "Gemini Code: Turn completed".to_string(),
+                    body: format!("Finished in {dur}."),
+                }),
+                TurnCompleteStatus::Error => Some(DesktopNotification {
+                    title: "Gemini Code: Turn failed".to_string(),
+                    body: format!("Stopped with an error after {dur}."),
+                }),
+                TurnCompleteStatus::Cancelled => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn format_duration_short(duration_ms: u64) -> String {
+    let total_secs = duration_ms / 1000;
+    if total_secs < 60 {
+        format!("{total_secs}s")
+    } else {
+        let mins = total_secs / 60;
+        let secs = total_secs % 60;
+        if secs == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {secs}s")
+        }
+    }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max_chars.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
@@ -546,5 +640,88 @@ mod tests {
     fn maps_extra_effort_to_acp_xhigh() {
         assert_eq!(EffortLevel::Extra.as_acp_effort(), "xhigh");
         assert_eq!(ExecutionMode::AcceptEdits.as_acp_mode(), "accept-edits");
+    }
+
+    #[test]
+    fn builds_desktop_notifications_only_in_background_and_matching_rules() {
+        let prefs = NotificationPreferences::default();
+
+        let perm_ev = CoreEvent::PermissionRequest(PermissionRequest {
+            request_id: "req-1".to_string(),
+            session_id: "s1".to_string(),
+            tool_name: "run_command".to_string(),
+            summary: "Run cargo test".to_string(),
+            parameters: serde_json::json!({}),
+            diff: None,
+        });
+
+        // Focused window never notifies
+        assert!(build_desktop_notification(&perm_ev, &prefs, false).is_none());
+
+        // Background window notifies for permission requests
+        let notif = build_desktop_notification(&perm_ev, &prefs, true).expect("permission toast");
+        assert_eq!(notif.title, "Gemini Code: Approval required");
+        assert!(notif.body.contains("run_command"));
+
+        // Master disabled suppresses all notifications
+        let disabled = NotificationPreferences {
+            enabled: false,
+            ..prefs.clone()
+        };
+        assert!(build_desktop_notification(&perm_ev, &disabled, true).is_none());
+
+        // Permission toggle disabled suppresses permission notifications
+        let no_perm = NotificationPreferences {
+            notify_on_permission: false,
+            ..prefs.clone()
+        };
+        assert!(build_desktop_notification(&perm_ev, &no_perm, true).is_none());
+
+        // Short turn below threshold does not notify
+        let short_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
+            session_id: "s1".to_string(),
+            turn_id: "t1".to_string(),
+            status: TurnCompleteStatus::Success,
+            duration_ms: 14_999,
+        });
+        assert!(build_desktop_notification(&short_turn, &prefs, true).is_none());
+
+        // Long successful turn at/above threshold notifies
+        let long_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
+            session_id: "s1".to_string(),
+            turn_id: "t2".to_string(),
+            status: TurnCompleteStatus::Success,
+            duration_ms: 75_000,
+        });
+        let notif = build_desktop_notification(&long_turn, &prefs, true).expect("long turn toast");
+        assert_eq!(notif.title, "Gemini Code: Turn completed");
+        assert_eq!(notif.body, "Finished in 1m 15s.");
+
+        // Long failed turn notifies with error title
+        let failed_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
+            session_id: "s1".to_string(),
+            turn_id: "t3".to_string(),
+            status: TurnCompleteStatus::Error,
+            duration_ms: 20_000,
+        });
+        let notif = build_desktop_notification(&failed_turn, &prefs, true).expect("error toast");
+        assert_eq!(notif.title, "Gemini Code: Turn failed");
+        assert_eq!(notif.body, "Stopped with an error after 20s.");
+
+        // Cancelled turn never notifies even when above threshold
+        let cancelled_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
+            session_id: "s1".to_string(),
+            turn_id: "t4".to_string(),
+            status: TurnCompleteStatus::Cancelled,
+            duration_ms: 60_000,
+        });
+        assert!(build_desktop_notification(&cancelled_turn, &prefs, true).is_none());
+
+        // Long turn toggle disabled suppresses turn notifications
+        let no_turn = NotificationPreferences {
+            notify_on_long_turn: false,
+            ..prefs
+        };
+        assert!(build_desktop_notification(&long_turn, &no_turn, true).is_none());
     }
 }

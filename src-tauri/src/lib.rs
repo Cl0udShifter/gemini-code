@@ -7,21 +7,57 @@ pub mod storage;
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
-    CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR,
-    EVENT_SESSION_HISTORY, EVENT_SESSION_STATE, EVENT_STDERR_LINE, EVENT_TEXT_DELTA,
-    EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
+    build_desktop_notification, CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_PERMISSION_REQUEST,
+    EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY, EVENT_SESSION_STATE, EVENT_STDERR_LINE,
+    EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
 struct TauriEventSink {
     app: AppHandle,
+    store: Arc<AppStore>,
+}
+
+impl TauriEventSink {
+    fn is_main_window_in_background(&self) -> bool {
+        let Some(win) = self.app.get_webview_window("main") else {
+            return true;
+        };
+        let minimized = win.is_minimized().unwrap_or(false);
+        let focused = win.is_focused().unwrap_or(true);
+        let visible = win.is_visible().unwrap_or(true);
+        minimized || !focused || !visible
+    }
+
+    fn maybe_notify(&self, event: &CoreEvent) {
+        if !matches!(
+            event,
+            CoreEvent::PermissionRequest(_) | CoreEvent::TurnComplete(_)
+        ) {
+            return;
+        }
+        let prefs = self.store.get_notification_preferences().unwrap_or_default();
+        if let Some(notif) =
+            build_desktop_notification(event, &prefs, self.is_main_window_in_background())
+        {
+            let _ = self
+                .app
+                .notification()
+                .builder()
+                .title(notif.title)
+                .body(notif.body)
+                .show();
+        }
+    }
 }
 
 impl EventSink for TauriEventSink {
     fn emit(&self, event: CoreEvent) {
+        self.maybe_notify(&event);
         match event {
             CoreEvent::SessionState(p) => {
                 let _ = self.app.emit(EVENT_SESSION_STATE, p);
@@ -60,6 +96,7 @@ impl EventSink for TauriEventSink {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let app_data_dir = app
@@ -70,6 +107,7 @@ pub fn run() {
             let store = Arc::new(AppStore::open(&db_path)?);
             let sink = Arc::new(TauriEventSink {
                 app: app.handle().clone(),
+                store: Arc::clone(&store),
             });
             let manager = Arc::new(SessionManager::new(sink, Arc::clone(&store)));
 
@@ -105,7 +143,10 @@ pub fn run() {
             commands::get_model_usage_overview,
             commands::get_session_context,
             commands::get_session_history,
-            commands::compact_session
+            commands::compact_session,
+            commands::get_notification_preferences,
+            commands::set_notification_preferences,
+            commands::send_test_notification
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");
