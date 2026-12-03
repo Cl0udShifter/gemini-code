@@ -267,6 +267,8 @@ export function App() {
                 session={ctrl.session}
                 sessionSummary={activeSessionSummary}
                 startingSession={ctrl.startingSession}
+                loadingHistory={ctrl.loadingHistory}
+                resumedWithoutHistory={ctrl.resumedWithoutHistory}
                 entries={ctrl.entries}
                 sidebarOpen={ctrl.sidebarOpen}
                 globalError={ctrl.globalError}

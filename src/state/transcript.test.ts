@@ -7,6 +7,7 @@ import {
   applyToolUpdate,
   applyTurnComplete,
   findPendingPermission,
+  hydrateHistoryItems,
   resolvePermissionEntry,
   type TranscriptEntry,
 } from "./transcript";
@@ -141,5 +142,35 @@ describe("transcript state reducer", () => {
       kind: "notice",
       tone: "warning",
     });
+  });
+
+  it("hydrates HistoryItem[] with collapsed restored tool flag and trailing divider", () => {
+    expect(hydrateHistoryItems([])).toEqual([]);
+
+    const entries = hydrateHistoryItems([
+      { kind: "user", text: "Revise o parser" },
+      { kind: "thinking", text: "Lendo protocol.rs" },
+      {
+        kind: "tool",
+        tool: {
+          callId: "hist-call-1",
+          name: "edit_file",
+          status: "done",
+          parameters: { path: "src-tauri/src/agy/protocol.rs" },
+          output: "updated",
+          diff: { path: "src-tauri/src/agy/protocol.rs", hunks: "+ok", additions: 1, deletions: 0 },
+          error: null,
+          durationMs: 42,
+        },
+      },
+      { kind: "assistant", text: "Parser atualizado." },
+    ]);
+
+    expect(entries).toHaveLength(5);
+    expect(entries[0]).toMatchObject({ kind: "user", text: "Revise o parser" });
+    expect(entries[1]).toMatchObject({ kind: "thinking", text: "Lendo protocol.rs", streaming: false });
+    expect(entries[2]).toMatchObject({ kind: "tool", restored: true, tool: { callId: "hist-call-1" } });
+    expect(entries[3]).toMatchObject({ kind: "assistant", text: "Parser atualizado.", streaming: false });
+    expect(entries[4]).toMatchObject({ kind: "divider", label: "historico restaurado · 4 itens" });
   });
 });

@@ -4,6 +4,7 @@ import type {
   CliSettingsDocument,
   EffortLevel,
   ExecutionMode,
+  HistoryItem,
   McpServerInfo,
   ModelOption,
   PermissionDecision,
@@ -244,6 +245,54 @@ export async function previewListSessions(workspaceId?: string): Promise<Session
   return PREVIEW_SESSIONS.filter((s) => s.workspaceId === workspaceId);
 }
 
+const PREVIEW_HISTORY_BY_CONV: Record<string, HistoryItem[]> = {
+  "conv-permission-ipc": [
+    {
+      kind: "user",
+      text: "Conecte o evento agy://permission-request no bridge IPC e garanta foco seguro no botao Allow once.",
+    },
+    {
+      kind: "thinking",
+      text: "1. Verificando src-tauri/src/commands/mod.rs e src/lib/ipc.ts.\n2. Mapeando PermissionRequest para o Inline Ledger sem auto-approve.",
+    },
+    {
+      kind: "tool",
+      tool: {
+        callId: "hist-call-ipc-1",
+        name: "edit_file",
+        status: "done",
+        parameters: { path: "src/lib/ipc.ts" },
+        output: "Updated subscribeCoreEvents with AGY_EVENTS.PERMISSION_REQUEST",
+        diff: {
+          path: "src/lib/ipc.ts",
+          hunks:
+            "@@ -725,6 +725,10 @@\n+  if (handlers.onPermissionRequest) {\n+    unlisteners.push(await listen(AGY_EVENTS.PERMISSION_REQUEST, (e) => fn(e.payload)));\n+  }",
+          additions: 3,
+          deletions: 0,
+        },
+        error: null,
+        durationMs: 64,
+      },
+    },
+    {
+      kind: "assistant",
+      text: "Conectei `agy://permission-request` em `src/lib/ipc.ts` e validei que as decisoes `allow_once` e `deny` exigem confirmacao explicita do usuario.",
+    },
+  ],
+  "conv-sqlite-cache": [],
+};
+
+export async function previewGetSessionHistory(
+  sessionId: string
+): Promise<HistoryItem[]> {
+  if (!activeSession || activeSession.sessionId !== sessionId) return [];
+  const scenario = getPreviewScenario();
+  if (scenario === "history-restored") {
+    return PREVIEW_HISTORY_BY_CONV["conv-permission-ipc"] ?? [];
+  }
+  return PREVIEW_HISTORY_BY_CONV[activeSession.conversationId] ?? [];
+}
+
 export async function previewListModels(): Promise<ModelOption[]> {
   return [...PREVIEW_MODELS];
 }
@@ -314,6 +363,40 @@ export async function previewStartSession(input: {
           message: "agy acp stdout closed unexpectedly (exit code 101)",
           details: "thread 'main' panicked while reading stdin pipe",
         },
+      });
+      return;
+    }
+
+    if (scenario === "history-empty") {
+      emit("onSessionHistory", {
+        sessionId,
+        conversationId: state.conversationId,
+        items: [],
+      });
+      return;
+    }
+
+    if (scenario === "history-restored") {
+      emit("onSessionHistory", {
+        sessionId,
+        conversationId: state.conversationId,
+        items: PREVIEW_HISTORY_BY_CONV["conv-permission-ipc"] ?? [],
+      });
+      return;
+    }
+
+    if (
+      !isSeeded &&
+      input.conversationId &&
+      Object.prototype.hasOwnProperty.call(
+        PREVIEW_HISTORY_BY_CONV,
+        input.conversationId
+      )
+    ) {
+      emit("onSessionHistory", {
+        sessionId,
+        conversationId: state.conversationId,
+        items: PREVIEW_HISTORY_BY_CONV[input.conversationId] ?? [],
       });
       return;
     }

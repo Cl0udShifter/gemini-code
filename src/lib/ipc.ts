@@ -8,6 +8,7 @@ import {
   previewCloseSession,
   previewDeleteSession,
   previewGetPreference,
+  previewGetSessionHistory,
   previewListAgents,
   previewListMcpServers,
   previewListModels,
@@ -679,7 +680,7 @@ export async function getSessionHistory(
   sessionId: string
 ): Promise<HistoryItem[]> {
   if (!isTauriRuntime()) {
-    return [];
+    return previewGetSessionHistory(sessionId);
   }
   return invoke<HistoryItem[]>("get_session_history", { sessionId });
 }

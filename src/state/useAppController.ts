@@ -9,6 +9,7 @@ import {
   EXECUTION_MODES,
   getModelUsageOverview,
   getSessionContext,
+  getSessionHistory,
   getUiPreference,
   listModels,
   listSessions,
@@ -48,6 +49,7 @@ import {
   applyToolUpdate,
   applyTurnComplete,
   findPendingPermission,
+  hydrateHistoryItems,
   resolvePermissionEntry,
   setPermissionSubmitting,
   type TranscriptEntry,
@@ -100,6 +102,8 @@ export function useAppController() {
 
   const [session, setSession] = useState<SessionState | null>(null);
   const [startingSession, setStartingSession] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [resumedWithoutHistory, setResumedWithoutHistory] = useState(false);
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
   const [stderrLines, setStderrLines] = useState<StderrEntry[]>([]);
   const [unreadStderrWarnings, setUnreadStderrWarnings] = useState(0);
@@ -148,6 +152,8 @@ export function useAppController() {
   const entriesRef = useRef<TranscriptEntry[]>([]);
   const pendingStartRef = useRef<Promise<SessionState | null> | null>(null);
   const openSeqRef = useRef<number>(0);
+  const resumingConvIdRef = useRef<string | null>(null);
+  const resumedEmptyConvsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     activeSessionIdRef.current = session?.sessionId ?? null;
@@ -250,8 +256,14 @@ export function useAppController() {
           cachedSession &&
           cachedSession.workspacePath.trim().toLowerCase() === normalizedWs
         ) {
-          setEntries(transcriptCacheRef.current.get(targetConvId) ?? []);
+          const cachedEntries = transcriptCacheRef.current.get(targetConvId) ?? [];
+          setEntries(cachedEntries);
           setSession(cachedSession);
+          setLoadingHistory(false);
+          setResumedWithoutHistory(
+            cachedEntries.length === 0 && resumedEmptyConvsRef.current.has(targetConvId)
+          );
+          resumingConvIdRef.current = null;
           activeSessionIdRef.current = cachedSession.sessionId;
           activeConversationIdRef.current = cachedSession.conversationId;
           return cachedSession;
@@ -260,7 +272,19 @@ export function useAppController() {
 
       // Immediately update UI without blocking on "Iniciando processo oculto..."
       setStartingSession(false);
-      setEntries(targetConvId ? (transcriptCacheRef.current.get(targetConvId) ?? []) : []);
+      const cachedForTarget = targetConvId
+        ? (transcriptCacheRef.current.get(targetConvId) ?? [])
+        : [];
+      const isResumingUncached = Boolean(
+        targetConvId && (opts?.forceRestart || cachedForTarget.length === 0)
+      );
+      setEntries(opts?.forceRestart ? [] : cachedForTarget);
+      setLoadingHistory(isResumingUncached);
+      setResumedWithoutHistory(false);
+      resumingConvIdRef.current = isResumingUncached ? (targetConvId ?? null) : null;
+      if (targetConvId) {
+        activeConversationIdRef.current = targetConvId;
+      }
 
       const startPromise = (async (): Promise<SessionState | null> => {
         try {
@@ -286,6 +310,30 @@ export function useAppController() {
             setSession(started);
             activeSessionIdRef.current = started.sessionId;
             activeConversationIdRef.current = started.conversationId;
+
+            if (isResumingUncached && entriesRef.current.length === 0) {
+              try {
+                const historyItems = await getSessionHistory(started.sessionId);
+                if (openSeqRef.current === reqSeq && entriesRef.current.length === 0) {
+                  if (historyItems.length > 0) {
+                    const hydrated = hydrateHistoryItems(historyItems);
+                    transcriptCacheRef.current.set(started.conversationId, hydrated);
+                    resumedEmptyConvsRef.current.delete(started.conversationId);
+                    setEntries(hydrated);
+                    setResumedWithoutHistory(false);
+                  } else {
+                    resumedEmptyConvsRef.current.add(started.conversationId);
+                    setResumedWithoutHistory(true);
+                  }
+                }
+              } catch {
+                // Non-fatal: history event or empty READY state still works
+              }
+            }
+            setLoadingHistory(false);
+            if (resumingConvIdRef.current === targetConvId) {
+              resumingConvIdRef.current = null;
+            }
           }
 
           // Immediately reflect the session in the sidebar so newly created sessions are visible right away
@@ -325,6 +373,7 @@ export function useAppController() {
         } finally {
           if (openSeqRef.current === reqSeq) {
             pendingStartRef.current = null;
+            setLoadingHistory(false);
           }
         }
       })();
@@ -601,6 +650,40 @@ export function useAppController() {
           setDismissedAlertLevel(null);
         } else if (ctx.level === "critical") {
           setDismissedAlertLevel((prev) => (prev === "warning" ? null : prev));
+        }
+      },
+      onSessionHistory: (ev) => {
+        if (!active) return;
+        const hydrated = hydrateHistoryItems(ev.items);
+        if (hydrated.length > 0) {
+          const existingCached = transcriptCacheRef.current.get(ev.conversationId);
+          if (!existingCached || existingCached.length === 0) {
+            transcriptCacheRef.current.set(ev.conversationId, hydrated);
+          }
+          resumedEmptyConvsRef.current.delete(ev.conversationId);
+        } else if (resumingConvIdRef.current === ev.conversationId) {
+          resumedEmptyConvsRef.current.add(ev.conversationId);
+        }
+
+        const matchesActive =
+          (activeSessionIdRef.current && ev.sessionId === activeSessionIdRef.current) ||
+          (activeConversationIdRef.current &&
+            ev.conversationId === activeConversationIdRef.current);
+        if (!matchesActive) return;
+
+        if (hydrated.length > 0 && entriesRef.current.length === 0) {
+          setEntries(hydrated);
+          setResumedWithoutHistory(false);
+        } else if (
+          hydrated.length === 0 &&
+          entriesRef.current.length === 0 &&
+          resumingConvIdRef.current === ev.conversationId
+        ) {
+          setResumedWithoutHistory(true);
+        }
+        setLoadingHistory(false);
+        if (resumingConvIdRef.current === ev.conversationId) {
+          resumingConvIdRef.current = null;
         }
       },
     }).then((unlisten) => {
@@ -1104,6 +1187,8 @@ export function useAppController() {
     preferredModel,
     session,
     startingSession,
+    loadingHistory,
+    resumedWithoutHistory,
     entries,
     pendingPermission,
     stderrLines,

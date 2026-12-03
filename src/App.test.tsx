@@ -509,4 +509,55 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
 
     expect(container.textContent).not.toContain("[CTX ALTO]");
   });
+
+  it("restores past session history with collapsed tools/divider and shows empty-history note when none", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    // Switch to existing session with replayable history
+    const permSessionBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Wire permission")
+    ) as HTMLButtonElement | undefined;
+    expect(permSessionBtn).toBeTruthy();
+
+    await act(async () => {
+      permSessionBtn?.click();
+      await new Promise((r) => setTimeout(r, 140));
+    });
+
+    expect(container.textContent).toContain("Conecte o evento agy://permission-request");
+    expect(container.textContent).toContain("historico restaurado · 4 itens");
+    // Restored tool call starts collapsed (call id only appears when expanded)
+    expect(container.textContent).toContain("edit_file");
+    expect(container.textContent).not.toContain("call:hist-call-ipc-1");
+
+    const toolToggle = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("TOOL") && b.textContent?.includes("edit_file")
+    ) as HTMLButtonElement | undefined;
+    expect(toolToggle).toBeTruthy();
+
+    await act(async () => {
+      toolToggle?.click();
+    });
+    expect(container.textContent).toContain("call:hist-call-ipc-1");
+
+    // Remount in history-empty scenario -> READY + muted note
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    window.history.replaceState(null, "", "/?preview=history-empty");
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 140));
+    });
+
+    expect(container.textContent).toContain("Sessao retomada sem historico reproduzivel no agy.");
+  });
 });

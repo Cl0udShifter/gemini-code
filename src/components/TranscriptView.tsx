@@ -18,6 +18,8 @@ interface TranscriptViewProps {
   session: SessionState | null;
   sessionSummary: SessionSummary | null;
   startingSession: boolean;
+  loadingHistory: boolean;
+  resumedWithoutHistory: boolean;
   entries: TranscriptEntry[];
   sidebarOpen: boolean;
   globalError: ErrorPayload | null;
@@ -57,8 +59,10 @@ function summarizeToolParams(params: Record<string, unknown>): string {
   return `${keys.length} param${keys.length > 1 ? "s" : ""}`;
 }
 
-function ToolRow({ tool }: { tool: ToolCallState }) {
-  const [expanded, setExpanded] = useState(Boolean(tool.error || tool.diff));
+function ToolRow({ tool, restored }: { tool: ToolCallState; restored?: boolean }) {
+  const [expanded, setExpanded] = useState(
+    restored ? false : Boolean(tool.error || tool.diff)
+  );
   const [copied, setCopied] = useState(false);
 
   const statusColor =
@@ -326,6 +330,8 @@ export function TranscriptView({
   session,
   sessionSummary,
   startingSession,
+  loadingHistory,
+  resumedWithoutHistory,
   entries,
   sidebarOpen,
   globalError,
@@ -345,15 +351,16 @@ export function TranscriptView({
     lastEntry && (lastEntry.kind === "assistant" || lastEntry.kind === "thinking")
       ? lastEntry.text.length
       : 0;
+  const endsWithHistoryDivider = lastEntry?.kind === "divider";
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 140 || entries.length <= 2) {
+    if (endsWithHistoryDivider || distanceFromBottom < 140 || entries.length <= 2) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [entries.length, lastTextLen]);
+  }, [entries.length, lastTextLen, endsWithHistoryDivider, session?.sessionId]);
 
   const badge = statusBadge(session?.status);
   const sessionTitle =
@@ -519,6 +526,20 @@ export function TranscriptView({
             </span>
             <span>Iniciando processo oculto agy acp no workspace {workspace.label}...</span>
           </div>
+        ) : loadingHistory && entries.length === 0 ? (
+          <div
+            className="py-6 flex items-center gap-3 text-[13px]"
+            style={{ color: "var(--fg-muted)" }}
+            role="status"
+          >
+            <span
+              className="text-[11px] font-semibold tracking-[0.04em] shrink-0 w-[56px] tui-pulse"
+              style={{ color: "var(--accent-amber)" }}
+            >
+              LOAD
+            </span>
+            <span>Carregando historico da sessao...</span>
+          </div>
         ) : entries.length === 0 ? (
           /* Empty State 2: Clean Ready Session (Zero Boilerplate Cards) */
           <section className="py-6 space-y-4">
@@ -541,6 +562,11 @@ export function TranscriptView({
                   Todas as edicoes de arquivo e comandos exigem aprovacao explicita conforme o modo
                   ativo.
                 </div>
+                {resumedWithoutHistory ? (
+                  <div className="text-[12px]" style={{ color: "var(--fg-subtle)" }}>
+                    Sessao retomada sem historico reproduzivel no agy.
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -621,7 +647,13 @@ export function TranscriptView({
               }
 
               if (entry.kind === "tool") {
-                return <ToolRow key={entry.id} tool={entry.tool} />;
+                return (
+                  <ToolRow
+                    key={entry.id}
+                    tool={entry.tool}
+                    restored={entry.restored}
+                  />
+                );
               }
 
               if (entry.kind === "assistant") {
@@ -784,6 +816,27 @@ export function TranscriptView({
                     onRestart={onRestartSession}
                     onOpenStderr={onOpenStderr}
                   />
+                );
+              }
+
+              if (entry.kind === "divider") {
+                return (
+                  <div
+                    key={entry.id}
+                    className="my-4 flex items-center gap-3 text-[11px] tracking-[0.04em] select-none"
+                    style={{ color: "var(--fg-subtle)" }}
+                    role="separator"
+                  >
+                    <span
+                      className="flex-1 h-px"
+                      style={{ backgroundColor: "var(--border-default)" }}
+                    />
+                    <span className="shrink-0 uppercase">{entry.label}</span>
+                    <span
+                      className="flex-1 h-px"
+                      style={{ backgroundColor: "var(--border-default)" }}
+                    />
+                  </div>
                 );
               }
 

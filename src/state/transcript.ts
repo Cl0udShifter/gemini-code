@@ -1,5 +1,6 @@
 import type {
   ErrorPayload,
+  HistoryItem,
   PermissionDecision,
   PermissionRequest,
   TextDeltaEvent,
@@ -28,6 +29,7 @@ export type TranscriptEntry =
       id: string;
       turnId: string;
       tool: ToolCallState;
+      restored?: boolean;
     }
   | {
       kind: "assistant";
@@ -55,6 +57,11 @@ export type TranscriptEntry =
       text: string;
       tone: "muted" | "warning";
       timestamp: number;
+    }
+  | {
+      kind: "divider";
+      id: string;
+      label: string;
     };
 
 let seq = 0;
@@ -274,4 +281,55 @@ export function findPendingPermission(
     }
   }
   return null;
+}
+
+export function hydrateHistoryItems(items: HistoryItem[]): TranscriptEntry[] {
+  if (items.length === 0) return [];
+  const baseTs = Date.now();
+  const hydrated: TranscriptEntry[] = items.map((item, idx) => {
+    const id = `hist-${idx}-${item.kind}`;
+    if (item.kind === "user") {
+      return {
+        kind: "user",
+        id,
+        text: item.text,
+        attachments: [],
+        timestamp: baseTs,
+      };
+    }
+    if (item.kind === "assistant") {
+      return {
+        kind: "assistant",
+        id,
+        turnId: "history",
+        text: item.text,
+        streaming: false,
+      };
+    }
+    if (item.kind === "thinking") {
+      return {
+        kind: "thinking",
+        id,
+        turnId: "history",
+        text: item.text,
+        streaming: false,
+      };
+    }
+    return {
+      kind: "tool",
+      id: `hist-${idx}-tool-${item.tool.callId}`,
+      turnId: "history",
+      tool: item.tool,
+      restored: true,
+    };
+  });
+
+  const count = items.length;
+  hydrated.push({
+    kind: "divider",
+    id: "hist-divider",
+    label: `historico restaurado · ${count} ${count === 1 ? "item" : "itens"}`,
+  });
+
+  return hydrated;
 }
