@@ -2,6 +2,7 @@ pub mod protocol;
 pub mod session_manager;
 
 use std::path::PathBuf;
+use std::process::Stdio;
 use tokio::process::Command;
 
 use crate::agy::protocol::{parse_conversations_list, parse_models_tsv};
@@ -14,6 +15,10 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Builds a hidden `agy` subprocess command that never spawns a console window on Windows.
 pub fn hidden_command(binary: &PathBuf) -> Command {
     let mut cmd = Command::new(binary);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1");
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);

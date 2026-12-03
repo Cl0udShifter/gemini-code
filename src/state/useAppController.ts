@@ -100,6 +100,8 @@ export function useAppController() {
   const sessionCacheRef = useRef<Map<string, SessionState>>(new Map());
   const transcriptCacheRef = useRef<Map<string, TranscriptEntry[]>>(new Map());
   const entriesRef = useRef<TranscriptEntry[]>([]);
+  const pendingStartRef = useRef<Promise<SessionState | null> | null>(null);
+  const openSeqRef = useRef<number>(0);
 
   useEffect(() => {
     activeSessionIdRef.current = session?.sessionId ?? null;
@@ -151,15 +153,17 @@ export function useAppController() {
     async (
       workspacePath: string,
       opts?: {
+        workspaceId?: string | null;
         conversationId?: string;
         model?: string;
         effort?: EffortLevel;
         mode?: ExecutionMode;
         forceRestart?: boolean;
       }
-    ) => {
+    ): Promise<SessionState | null> => {
       const normalizedWs = workspacePath.trim().toLowerCase();
       const targetConvId = opts?.conversationId?.trim() || undefined;
+      const reqSeq = ++openSeqRef.current;
 
       // Save current transcript before switching away
       if (activeConversationIdRef.current) {
@@ -182,60 +186,98 @@ export function useAppController() {
           setSession(cachedSession);
           activeSessionIdRef.current = cachedSession.sessionId;
           activeConversationIdRef.current = cachedSession.conversationId;
-          return;
+          return cachedSession;
         }
       }
 
-      const isWarm = warmWorkspacesRef.current.has(normalizedWs);
-      if (!isWarm) {
-        setStartingSession(true);
-      }
+      // Immediately update UI without blocking on "Iniciando processo oculto..."
+      setStartingSession(false);
       setEntries(targetConvId ? (transcriptCacheRef.current.get(targetConvId) ?? []) : []);
 
-      try {
-        if (opts?.forceRestart && activeSessionIdRef.current) {
-          try {
-            await closeSession(activeSessionIdRef.current);
-          } catch {
-            // Previous logical session may already have exited
+      const startPromise = (async (): Promise<SessionState | null> => {
+        try {
+          if (opts?.forceRestart && activeSessionIdRef.current) {
+            try {
+              await closeSession(activeSessionIdRef.current);
+            } catch {
+              // Previous logical session may already have exited
+            }
+          }
+          const started = await startSession({
+            workspacePath,
+            conversationId: targetConvId,
+            model: opts?.model,
+            effort: opts?.effort,
+            mode: opts?.mode,
+          });
+          warmWorkspacesRef.current.add(normalizedWs);
+          sessionCacheRef.current.set(started.conversationId, started);
+
+          // Ignore stale resolution if the user already switched to another session/workspace
+          if (openSeqRef.current === reqSeq) {
+            setSession(started);
+            activeSessionIdRef.current = started.sessionId;
+            activeConversationIdRef.current = started.conversationId;
+          }
+
+          // Immediately reflect the session in the sidebar so newly created sessions are visible right away
+          const targetWsId = opts?.workspaceId ?? activeWorkspaceIdRef.current;
+          setSessions((prev) => {
+            if (prev.some((s) => s.conversationId === started.conversationId)) {
+              return prev;
+            }
+            return [
+              {
+                conversationId: started.conversationId,
+                workspaceId: targetWsId,
+                title: `Sessao ${started.conversationId.slice(0, 8)}`,
+                pinned: false,
+                updatedAt: Date.now(),
+                usage: started.usage,
+              },
+              ...prev,
+            ];
+          });
+
+          return started;
+        } catch (err) {
+          if (openSeqRef.current === reqSeq) {
+            const normalized = normalizeUnknownError(err);
+            setGlobalError(normalized);
+            if (
+              normalized.code === "AGY_NOT_FOUND" ||
+              normalized.code === "AGY_NOT_AUTHENTICATED" ||
+              normalized.code === "AGY_VERSION_UNSUPPORTED"
+            ) {
+              const recheck = await checkAgyHealth(null, true);
+              setHealth(recheck);
+            }
+          }
+          return null;
+        } finally {
+          if (openSeqRef.current === reqSeq) {
+            pendingStartRef.current = null;
           }
         }
-        const started = await startSession({
-          workspacePath,
-          conversationId: targetConvId,
-          model: opts?.model,
-          effort: opts?.effort,
-          mode: opts?.mode,
-        });
-        warmWorkspacesRef.current.add(normalizedWs);
-        sessionCacheRef.current.set(started.conversationId, started);
-        setSession(started);
-        activeSessionIdRef.current = started.sessionId;
-        activeConversationIdRef.current = started.conversationId;
-      } catch (err) {
-        const normalized = normalizeUnknownError(err);
-        setGlobalError(normalized);
-        if (
-          normalized.code === "AGY_NOT_FOUND" ||
-          normalized.code === "AGY_NOT_AUTHENTICATED" ||
-          normalized.code === "AGY_VERSION_UNSUPPORTED"
-        ) {
-          const recheck = await checkAgyHealth();
-          setHealth(recheck);
-        }
-      } finally {
-        setStartingSession(false);
-      }
+      })();
+
+      pendingStartRef.current = startPromise;
+      return startPromise;
     },
     []
   );
 
   const bootstrap = useCallback(
-    async (explicitOverride?: string | null) => {
+    async (explicitOverride?: string | null, forceRefresh = false) => {
       setCheckingHealth(true);
       setGlobalError(null);
       try {
-        const savedBinaryRaw = await getUiPreference(PREF_KEYS.AGY_BINARY_PATH);
+        const [savedBinaryRaw, sidebarPref, healthResult] = await Promise.all([
+          getUiPreference(PREF_KEYS.AGY_BINARY_PATH),
+          getUiPreference(PREF_KEYS.SIDEBAR_OPEN),
+          checkAgyHealth(explicitOverride, forceRefresh),
+        ]);
+
         let parsedBinary = "";
         if (savedBinaryRaw) {
           try {
@@ -247,7 +289,6 @@ export function useAppController() {
         }
         setBinaryOverride(explicitOverride ?? parsedBinary);
 
-        const sidebarPref = await getUiPreference(PREF_KEYS.SIDEBAR_OPEN);
         if (sidebarPref !== null) {
           try {
             const open = JSON.parse(sidebarPref) as unknown;
@@ -257,7 +298,6 @@ export function useAppController() {
           }
         }
 
-        const healthResult = await checkAgyHealth(explicitOverride);
         setHealth(healthResult);
 
         if (
@@ -265,23 +305,30 @@ export function useAppController() {
           healthResult.acpSupported &&
           healthResult.authenticated
         ) {
-          const [wsList, modelList] = await Promise.all([
-            listWorkspaces(),
-            listModels().catch(() => []),
-          ]);
+          const wsList = await listWorkspaces();
           setWorkspaces(wsList);
-          setModels(modelList);
 
           const primaryWs = wsList[0] ?? null;
           setActiveWorkspaceId(primaryWs?.id ?? null);
+          activeWorkspaceIdRef.current = primaryWs?.id ?? null;
 
           const sessList = await refreshSessions(primaryWs?.id ?? null);
+
+          // Render main UI immediately from local SQLite; warm models & ACP worker in background
+          setCheckingHealth(false);
+          setBooting(false);
+
+          void listModels()
+            .then(setModels)
+            .catch(() => undefined);
+
           if (primaryWs) {
-            await openSessionForWorkspace(primaryWs.path, {
+            void openSessionForWorkspace(primaryWs.path, {
+              workspaceId: primaryWs.id,
               conversationId: sessList[0]?.conversationId,
-              model: modelList[0]?.id,
             });
           }
+          return;
         }
       } catch (err) {
         setGlobalError(normalizeUnknownError(err));
@@ -429,7 +476,7 @@ export function useAppController() {
           PREF_KEYS.AGY_BINARY_PATH,
           JSON.stringify(trimmed || null)
         );
-        await bootstrap(trimmed || null);
+        await bootstrap(trimmed || null, true);
       } catch (err) {
         setGlobalError(normalizeUnknownError(err));
       }
@@ -445,12 +492,19 @@ export function useAppController() {
         const wsList = await listWorkspaces();
         setWorkspaces(wsList);
         setActiveWorkspaceId(created.id);
-        await refreshSessions(created.id);
-        await openSessionForWorkspace(created.path, {
+        activeWorkspaceIdRef.current = created.id;
+        setSessions([]);
+        setSession(null);
+        activeSessionIdRef.current = null;
+        activeConversationIdRef.current = null;
+
+        // Warm initial session in background and surface it immediately in the sidebar once ready
+        void openSessionForWorkspace(created.path, {
+          workspaceId: created.id,
           model: session?.model ?? models[0]?.id,
           effort: session?.effort,
           mode: session?.mode,
-        });
+        }).then(() => refreshSessions(created.id));
         return created;
       } catch (err) {
         setGlobalError(normalizeUnknownError(err));
@@ -470,9 +524,11 @@ export function useAppController() {
   const handleSelectWorkspace = useCallback(
     async (workspace: Workspace) => {
       setActiveWorkspaceId(workspace.id);
+      activeWorkspaceIdRef.current = workspace.id;
       setSettingsOpen(false);
       const sessList = await refreshSessions(workspace.id);
-      await openSessionForWorkspace(workspace.path, {
+      void openSessionForWorkspace(workspace.path, {
+        workspaceId: workspace.id,
         conversationId: sessList[0]?.conversationId,
         model: session?.model ?? models[0]?.id,
         effort: session?.effort,
@@ -643,21 +699,14 @@ export function useAppController() {
       if (!trimmed && attachments.length === 0) return;
 
       let targetSession = session;
+      if (!targetSession && pendingStartRef.current) {
+        targetSession = await pendingStartRef.current;
+      }
       if (!targetSession && activeWorkspace) {
-        setStartingSession(true);
-        try {
-          targetSession = await startSession({
-            workspacePath: activeWorkspace.path,
-            model: models[0]?.id,
-          });
-          setSession(targetSession);
-          activeSessionIdRef.current = targetSession.sessionId;
-        } catch (err) {
-          setGlobalError(normalizeUnknownError(err));
-          setStartingSession(false);
-          return;
-        }
-        setStartingSession(false);
+        targetSession = await openSessionForWorkspace(activeWorkspace.path, {
+          workspaceId: activeWorkspace.id,
+          model: models[0]?.id,
+        });
       }
 
       if (!targetSession) return;
@@ -675,7 +724,7 @@ export function useAppController() {
         setEntries((prev) => applySessionError(prev, normalized));
       }
     },
-    [activeWorkspace, models, session]
+    [activeWorkspace, models, openSessionForWorkspace, session]
   );
 
   const handleCancelTurn = useCallback(async () => {
@@ -789,7 +838,7 @@ export function useAppController() {
     setPaletteOpen,
     setGlobalError,
     toggleSidebar,
-    recheckHealth: () => bootstrap(binaryOverride || null),
+    recheckHealth: () => bootstrap(binaryOverride || null, true),
     saveBinaryOverride,
     handleAddWorkspace,
     handleSelectWorkspace,

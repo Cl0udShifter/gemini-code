@@ -14,16 +14,52 @@ use crate::core::{
 use crate::error::AppError;
 use crate::storage::AppStore;
 
+const HEALTH_CACHE_KEY: &str = "agy_health_cache";
+
 #[tauri::command]
 pub async fn check_agy_health(
     store: State<'_, Arc<AppStore>>,
     override_path: Option<String>,
+    force_refresh: Option<bool>,
 ) -> Result<AgyHealthStatus, AppError> {
+    let force = force_refresh.unwrap_or(false);
     let effective = match override_path {
         Some(path) if !path.trim().is_empty() => Some(path),
         _ => store.get_agy_binary_override()?,
     };
-    Ok(agy::check_health(effective.as_deref()).await)
+
+    // Fast path: reuse verified health cache when the binary path still exists on disk.
+    if !force {
+        if let Ok(Some(raw)) = store.get_preference(HEALTH_CACHE_KEY) {
+            if let Ok(cached) = serde_json::from_str::<AgyHealthStatus>(&raw) {
+                let path_matches = match (&effective, &cached.binary_path) {
+                    (Some(req), Some(prev)) => req.eq_ignore_ascii_case(prev),
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+                if path_matches
+                    && cached.found
+                    && cached.acp_supported
+                    && cached.authenticated
+                    && cached
+                        .binary_path
+                        .as_deref()
+                        .map(|p| std::path::Path::new(p).is_file())
+                        .unwrap_or(false)
+                {
+                    return Ok(cached);
+                }
+            }
+        }
+    }
+
+    let fresh = agy::check_health(effective.as_deref()).await;
+    if fresh.found && fresh.acp_supported && fresh.authenticated {
+        if let Ok(json) = serde_json::to_string(&fresh) {
+            let _ = store.set_preference(HEALTH_CACHE_KEY, &json);
+        }
+    }
+    Ok(fresh)
 }
 
 #[tauri::command]

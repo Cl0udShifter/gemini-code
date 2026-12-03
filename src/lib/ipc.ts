@@ -218,11 +218,13 @@ export interface SessionErrorEvent {
 }
 
 export async function checkAgyHealth(
-  overridePath?: string | null
+  overridePath?: string | null,
+  forceRefresh = false
 ): Promise<AgyHealthStatus> {
   if (!isTauriRuntime()) return previewCheckHealth(overridePath);
   return invoke<AgyHealthStatus>("check_agy_health", {
     overridePath: overridePath ?? null,
+    forceRefresh,
   });
 }
 
