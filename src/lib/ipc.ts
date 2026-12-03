@@ -208,6 +208,45 @@ export interface CliSettingsDocument {
   settings: Record<string, unknown>;
 }
 
+export type ModelFamily = "gemini" | "claude" | "gpt" | "other";
+
+export interface QuotaBucket {
+  id: string;
+  name: string;
+  description: string;
+  window: "weekly" | "5h" | string;
+  remainingFraction: number;
+  resetTime: string | null;
+}
+
+export interface QuotaGroup {
+  name: string;
+  description: string;
+  buckets: QuotaBucket[];
+}
+
+export interface AccountQuotaSnapshot {
+  description: string | null;
+  groups: QuotaGroup[];
+  fetchedAt: number;
+  stale: boolean;
+}
+
+export interface LocalFamilyUsage {
+  family: ModelFamily;
+  turns5h: number;
+  usage5h: TokenUsage;
+  turnsWeekly: number;
+  usageWeekly: TokenUsage;
+}
+
+export interface ModelUsageOverview {
+  quota: AccountQuotaSnapshot | null;
+  quotaError: ErrorPayload | null;
+  localByFamily: LocalFamilyUsage[];
+  generatedAt: number;
+}
+
 export interface UpdateStatus {
   available: boolean;
   currentVersion: string;
@@ -434,6 +473,129 @@ export async function updateCliSettings(
 ): Promise<CliSettingsDocument> {
   if (!isTauriRuntime()) return previewUpdateCliSettings(patch);
   return invoke<CliSettingsDocument>("update_cli_settings", { patch });
+}
+
+export async function getModelUsageOverview(
+  forceRefresh = false
+): Promise<ModelUsageOverview> {
+  if (!isTauriRuntime()) {
+    const now = Date.now();
+    return {
+      quota: {
+        description: "Within each group, models share a weekly limit and a 5-hour limit.",
+        groups: [
+          {
+            name: "Gemini Models",
+            description: "Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                name: "Weekly Limit Remaining",
+                description: "Refreshes in 6 days",
+                window: "weekly",
+                remainingFraction: 0.66,
+                resetTime: new Date(now + 6 * 86_400_000).toISOString(),
+              },
+              {
+                id: "gemini-5h",
+                name: "Five Hour Limit Remaining",
+                description: "Refreshes in 2 hours",
+                window: "5h",
+                remainingFraction: 0.22,
+                resetTime: new Date(now + 2 * 3_600_000).toISOString(),
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            description: "Claude Opus 5.5, Claude Sonnet 5.5",
+            buckets: [
+              {
+                id: "3p-weekly",
+                name: "Weekly Limit Remaining",
+                description: "Refreshes in 6 days",
+                window: "weekly",
+                remainingFraction: 0.96,
+                resetTime: new Date(now + 6 * 86_400_000).toISOString(),
+              },
+              {
+                id: "3p-5h",
+                name: "Five Hour Limit Remaining",
+                description: "Refreshes in 2 hours",
+                window: "5h",
+                remainingFraction: 0.91,
+                resetTime: new Date(now + 2 * 3_600_000).toISOString(),
+              },
+            ],
+          },
+        ],
+        fetchedAt: now,
+        stale: false,
+      },
+      quotaError: null,
+      localByFamily: [
+        {
+          family: "gemini",
+          turns5h: 4,
+          usage5h: {
+            inputTokens: 12_400,
+            outputTokens: 2_300,
+            thinkingTokens: 1_800,
+            cacheReadTokens: 8_100,
+            totalTokens: 16_500,
+          },
+          turnsWeekly: 18,
+          usageWeekly: {
+            inputTokens: 64_200,
+            outputTokens: 11_400,
+            thinkingTokens: 7_900,
+            cacheReadTokens: 39_000,
+            totalTokens: 83_500,
+          },
+        },
+        {
+          family: "claude",
+          turns5h: 1,
+          usage5h: {
+            inputTokens: 3_100,
+            outputTokens: 720,
+            thinkingTokens: 0,
+            cacheReadTokens: 1_200,
+            totalTokens: 3_820,
+          },
+          turnsWeekly: 3,
+          usageWeekly: {
+            inputTokens: 9_800,
+            outputTokens: 2_400,
+            thinkingTokens: 0,
+            cacheReadTokens: 4_100,
+            totalTokens: 12_200,
+          },
+        },
+        {
+          family: "gpt",
+          turns5h: 0,
+          usage5h: {
+            inputTokens: 0,
+            outputTokens: 0,
+            thinkingTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens: 0,
+          },
+          turnsWeekly: 0,
+          usageWeekly: {
+            inputTokens: 0,
+            outputTokens: 0,
+            thinkingTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens: 0,
+          },
+        },
+      ],
+      generatedAt: now,
+    };
+  }
+  return invoke<ModelUsageOverview>("get_model_usage_overview", { forceRefresh });
 }
 
 export async function subscribeCoreEvents(

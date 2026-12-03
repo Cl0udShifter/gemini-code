@@ -4,7 +4,9 @@ use std::sync::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::core::{now_unix_ms, SessionSummary, TokenUsage, Workspace};
+use crate::core::{
+    now_unix_ms, LocalFamilyUsage, ModelFamily, SessionSummary, TokenUsage, Workspace,
+};
 use crate::error::{AppError, ErrorCode};
 
 pub struct AppStore {
@@ -43,6 +45,22 @@ CREATE TABLE IF NOT EXISTS deleted_sessions (
     conversation_id TEXT PRIMARY KEY,
     deleted_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS usage_events (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    workspace_id TEXT,
+    model_id TEXT,
+    model_family TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    thinking_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_events_created_at ON usage_events(created_at);
 "#;
 
 impl AppStore {
@@ -468,6 +486,129 @@ impl AppStore {
         )?;
         Ok(summary)
     }
+
+    pub fn record_usage_event(
+        &self,
+        conversation_id: &str,
+        workspace_id: Option<&str>,
+        model_id: Option<&str>,
+        usage: &TokenUsage,
+        created_at_ms: i64,
+    ) -> Result<(), AppError> {
+        let family = ModelFamily::from_model_id(model_id);
+        let id = Uuid::new_v4().to_string();
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO usage_events (
+                id, conversation_id, workspace_id, model_id, model_family,
+                input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens,
+                created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                id,
+                conversation_id,
+                workspace_id,
+                model_id,
+                family.as_str(),
+                usage.input_tokens as i64,
+                usage.output_tokens as i64,
+                usage.thinking_tokens as i64,
+                usage.cache_read_tokens as i64,
+                usage.total_tokens as i64,
+                created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn aggregate_local_usage(&self, now_ms: i64) -> Result<Vec<LocalFamilyUsage>, AppError> {
+        const FIVE_HOURS_MS: i64 = 5 * 60 * 60 * 1000;
+        const SEVEN_DAYS_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+        let cutoff_5h = now_ms.saturating_sub(FIVE_HOURS_MS);
+        let cutoff_weekly = now_ms.saturating_sub(SEVEN_DAYS_MS);
+
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT model_family,
+                    SUM(CASE WHEN created_at >= ?1 THEN 1 ELSE 0 END) AS turns_5h,
+                    SUM(CASE WHEN created_at >= ?1 THEN input_tokens ELSE 0 END) AS in_5h,
+                    SUM(CASE WHEN created_at >= ?1 THEN output_tokens ELSE 0 END) AS out_5h,
+                    SUM(CASE WHEN created_at >= ?1 THEN thinking_tokens ELSE 0 END) AS think_5h,
+                    SUM(CASE WHEN created_at >= ?1 THEN cache_read_tokens ELSE 0 END) AS cache_5h,
+                    SUM(CASE WHEN created_at >= ?1 THEN total_tokens ELSE 0 END) AS tot_5h,
+                    COUNT(*) AS turns_w,
+                    SUM(input_tokens) AS in_w,
+                    SUM(output_tokens) AS out_w,
+                    SUM(thinking_tokens) AS think_w,
+                    SUM(cache_read_tokens) AS cache_w,
+                    SUM(total_tokens) AS tot_w
+             FROM usage_events
+             WHERE created_at >= ?2
+             GROUP BY model_family",
+        )?;
+
+        let mut by_family = std::collections::HashMap::<ModelFamily, LocalFamilyUsage>::new();
+        for family in [ModelFamily::Gemini, ModelFamily::Claude, ModelFamily::Gpt] {
+            by_family.insert(
+                family,
+                LocalFamilyUsage {
+                    family,
+                    turns_5h: 0,
+                    usage_5h: TokenUsage::default(),
+                    turns_weekly: 0,
+                    usage_weekly: TokenUsage::default(),
+                },
+            );
+        }
+
+        let rows = stmt.query_map(params![cutoff_5h, cutoff_weekly], |row| {
+            let fam_str: String = row.get(0)?;
+            let family = match fam_str.as_str() {
+                "gemini" => ModelFamily::Gemini,
+                "claude" => ModelFamily::Claude,
+                "gpt" => ModelFamily::Gpt,
+                _ => ModelFamily::Other,
+            };
+            Ok(LocalFamilyUsage {
+                family,
+                turns_5h: row.get::<_, i64>(1)?.max(0) as u64,
+                usage_5h: TokenUsage {
+                    input_tokens: row.get::<_, i64>(2)?.max(0) as u64,
+                    output_tokens: row.get::<_, i64>(3)?.max(0) as u64,
+                    thinking_tokens: row.get::<_, i64>(4)?.max(0) as u64,
+                    cache_read_tokens: row.get::<_, i64>(5)?.max(0) as u64,
+                    total_tokens: row.get::<_, i64>(6)?.max(0) as u64,
+                },
+                turns_weekly: row.get::<_, i64>(7)?.max(0) as u64,
+                usage_weekly: TokenUsage {
+                    input_tokens: row.get::<_, i64>(8)?.max(0) as u64,
+                    output_tokens: row.get::<_, i64>(9)?.max(0) as u64,
+                    thinking_tokens: row.get::<_, i64>(10)?.max(0) as u64,
+                    cache_read_tokens: row.get::<_, i64>(11)?.max(0) as u64,
+                    total_tokens: row.get::<_, i64>(12)?.max(0) as u64,
+                },
+            })
+        })?;
+
+        for row in rows {
+            let item = row?;
+            by_family.insert(item.family, item);
+        }
+
+        let mut ordered = Vec::with_capacity(4);
+        for family in [ModelFamily::Gemini, ModelFamily::Claude, ModelFamily::Gpt] {
+            if let Some(item) = by_family.remove(&family) {
+                ordered.push(item);
+            }
+        }
+        if let Some(other) = by_family.remove(&ModelFamily::Other) {
+            if other.turns_weekly > 0 {
+                ordered.push(other);
+            }
+        }
+        Ok(ordered)
+    }
 }
 
 fn normalize_path(path: &Path) -> String {
@@ -605,5 +746,62 @@ mod tests {
 
         let unpinned = store.pin_session("conv-pin", false).unwrap();
         assert!(!unpinned.pinned);
+    }
+
+    #[test]
+    fn aggregates_local_usage_by_5h_and_weekly_windows_and_model_family() {
+        let store = AppStore::open_in_memory().unwrap();
+        let now = 1_800_000_000_000i64;
+        let one_hour = 60 * 60 * 1000i64;
+        let one_day = 24 * one_hour;
+
+        let u1 = TokenUsage {
+            input_tokens: 1000,
+            output_tokens: 200,
+            thinking_tokens: 100,
+            cache_read_tokens: 500,
+            total_tokens: 1300,
+        };
+        let u2 = TokenUsage {
+            input_tokens: 2000,
+            output_tokens: 500,
+            thinking_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 2500,
+        };
+
+        // Inside 5h window (Gemini)
+        store
+            .record_usage_event("c1", None, Some("gemini-4-neon-high"), &u1, now - one_hour)
+            .unwrap();
+        // Outside 5h, inside 7d (Gemini)
+        store
+            .record_usage_event("c1", None, Some("gemini-4-carbon-low"), &u2, now - 2 * one_day)
+            .unwrap();
+        // Outside 7d (should be excluded)
+        store
+            .record_usage_event("c1", None, Some("gemini-4-neon-high"), &u2, now - 10 * one_day)
+            .unwrap();
+        // Inside 5h (Claude)
+        store
+            .record_usage_event("c2", None, Some("claude-opus-5-5-high"), &u1, now - 2 * one_hour)
+            .unwrap();
+
+        let agg = store.aggregate_local_usage(now).unwrap();
+        assert_eq!(agg.len(), 3); // Gemini, Claude, Gpt
+
+        let gemini = agg.iter().find(|x| x.family == ModelFamily::Gemini).unwrap();
+        assert_eq!(gemini.turns_5h, 1);
+        assert_eq!(gemini.usage_5h.total_tokens, 1300);
+        assert_eq!(gemini.turns_weekly, 2);
+        assert_eq!(gemini.usage_weekly.total_tokens, 3800);
+
+        let claude = agg.iter().find(|x| x.family == ModelFamily::Claude).unwrap();
+        assert_eq!(claude.turns_5h, 1);
+        assert_eq!(claude.turns_weekly, 1);
+
+        let gpt = agg.iter().find(|x| x.family == ModelFamily::Gpt).unwrap();
+        assert_eq!(gpt.turns_5h, 0);
+        assert_eq!(gpt.turns_weekly, 0);
     }
 }

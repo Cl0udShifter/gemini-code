@@ -95,7 +95,8 @@ pub fn run() {
             commands::toggle_plugin,
             commands::list_agents,
             commands::read_cli_settings,
-            commands::update_cli_settings
+            commands::update_cli_settings,
+            commands::get_model_usage_overview
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

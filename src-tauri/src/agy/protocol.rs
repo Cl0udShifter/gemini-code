@@ -1,9 +1,10 @@
 use serde_json::{json, Value};
 
 use crate::core::{
-    AgentOption, CoreEvent, EffortLevel, ExecutionMode, FileDiff, McpServerInfo, ModelOption,
-    PermissionDecision, PermissionRequest, PluginInfo, TextDeltaEvent, TokenUsage, ToolCallState,
-    ToolCallStatus, ToolUpdateEvent, UsageUpdateEvent,
+    AccountQuotaSnapshot, AgentOption, CoreEvent, EffortLevel, ExecutionMode, FileDiff,
+    McpServerInfo, ModelOption, PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket,
+    QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus, ToolUpdateEvent,
+    UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -603,6 +604,101 @@ pub fn parse_agents_list(stdout: &str) -> Vec<AgentOption> {
     agents
 }
 
+pub fn parse_usage_json(stdout: &str, fetched_at: i64) -> Result<AccountQuotaSnapshot, AppError> {
+    let parsed: Value = serde_json::from_str(stdout.trim()).map_err(|err| {
+        AppError::with_details(
+            ErrorCode::AgyProtocolError,
+            "Failed to parse JSON output from `agy usage --json`",
+            err.to_string(),
+        )
+    })?;
+
+    let data = parsed
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::AgyProtocolError,
+                "Missing `command.data` in `agy usage --json` payload",
+            )
+        })?;
+
+    let description = data
+        .get("description")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+
+    let mut groups = Vec::new();
+    if let Some(raw_groups) = data.get("groups").and_then(Value::as_array) {
+        for g in raw_groups {
+            let name = g
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let g_desc = g
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut buckets = Vec::new();
+            if let Some(raw_buckets) = g.get("buckets").and_then(Value::as_array) {
+                for b in raw_buckets {
+                    let id = b
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let b_name = b
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let b_desc = b
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let window = b
+                        .get("window")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let remaining_fraction = b
+                        .get("remaining_fraction")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    let reset_time = b
+                        .get("reset_time")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    buckets.push(QuotaBucket {
+                        id,
+                        name: b_name,
+                        description: b_desc,
+                        window,
+                        remaining_fraction,
+                        reset_time,
+                    });
+                }
+            }
+            groups.push(QuotaGroup {
+                name,
+                description: g_desc,
+                buckets,
+            });
+        }
+    }
+
+    Ok(AccountQuotaSnapshot {
+        description,
+        groups,
+        fetched_at,
+        stale: false,
+    })
+}
+
 fn extract_chunk_text(update: &Value) -> Option<String> {
     if let Some(text) = update
         .get("content")
@@ -875,5 +971,47 @@ Installed plugins:
             agents[0].description.as_deref(),
             Some("Code review specialist")
         );
+    }
+
+    #[test]
+    fn parses_agy_usage_json_and_rejects_malformed() {
+        let sample = r#"{
+            "status":"SUCCESS",
+            "command":{
+                "name":"usage",
+                "data":{
+                    "description":"Shared weekly and 5h limits.",
+                    "groups":[
+                        {
+                            "name":"Gemini Models",
+                            "description":"Gemini 4 Neon, Carbon",
+                            "buckets":[
+                                {"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"6d left","window":"weekly","remaining_fraction":0.66,"reset_time":"2026-12-10T04:25:51Z"},
+                                {"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"2h left","window":"5h","remaining_fraction":0.21,"reset_time":"2026-12-03T20:17:22Z"}
+                            ]
+                        },
+                        {
+                            "name":"Claude and GPT models",
+                            "description":"Claude Opus 5.5",
+                            "buckets":[
+                                {"id":"3p-weekly","name":"Weekly Limit Remaining","description":"6d left","window":"weekly","remaining_fraction":0.96,"reset_time":"2026-12-10T15:09:58Z"}
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+
+        let snap = parse_usage_json(sample, 12345).unwrap();
+        assert_eq!(snap.fetched_at, 12345);
+        assert!(!snap.stale);
+        assert_eq!(snap.groups.len(), 2);
+        assert_eq!(snap.groups[0].name, "Gemini Models");
+        assert_eq!(snap.groups[0].buckets.len(), 2);
+        assert_eq!(snap.groups[0].buckets[1].window, "5h");
+        assert!((snap.groups[0].buckets[1].remaining_fraction - 0.21).abs() < 1e-6);
+
+        let err = parse_usage_json("{invalid", 0).unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::AgyProtocolError);
     }
 }

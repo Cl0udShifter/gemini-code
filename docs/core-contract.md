@@ -148,6 +148,45 @@ export interface CliSettingsDocument {
   exists: boolean;
   settings: Record<string, unknown>;
 }
+
+export type ModelFamily = "gemini" | "claude" | "gpt" | "other";
+
+export interface QuotaBucket {
+  id: string;
+  name: string;
+  description: string;
+  window: "weekly" | "5h" | string;
+  remainingFraction: number; // 0.0 to 1.0
+  resetTime: string | null; // ISO-8601 UTC timestamp
+}
+
+export interface QuotaGroup {
+  name: string;
+  description: string;
+  buckets: QuotaBucket[];
+}
+
+export interface AccountQuotaSnapshot {
+  description: string | null;
+  groups: QuotaGroup[];
+  fetchedAt: number; // Unix epoch ms
+  stale: boolean;
+}
+
+export interface LocalFamilyUsage {
+  family: ModelFamily;
+  turns5h: number;
+  usage5h: TokenUsage;
+  turnsWeekly: number;
+  usageWeekly: TokenUsage;
+}
+
+export interface ModelUsageOverview {
+  quota: AccountQuotaSnapshot | null;
+  quotaError: ErrorPayload | null;
+  localByFamily: LocalFamilyUsage[];
+  generatedAt: number; // Unix epoch ms
+}
 ```
 
 ### 3.4 In-App Updater
@@ -234,6 +273,7 @@ export interface ErrorPayload {
 | `list_agents` | `void` | `AgentOption[]` | List custom agents via hidden `agy agents` |
 | `read_cli_settings` | `void` | `CliSettingsDocument` | Read `~/.gemini/antigravity-cli/settings.json` |
 | `update_cli_settings` | `{ patch: Record<string, unknown> }` | `CliSettingsDocument` | Partial-merge keys into `~/.gemini/antigravity-cli/settings.json` atomically, preserving unknown keys |
+| `get_model_usage_overview` | `{ forceRefresh?: boolean }` | `ModelUsageOverview` | Return official `agy usage --json` quotas (5-min SQLite cache + stale fallback) combined with local 5h/weekly token ledger by model family |
 
 ## 6. Tauri Events (Core -> UI)
 
@@ -256,6 +296,7 @@ Stored at `%APPDATA%\com.cl0udshifter.gemini-code\app.db`:
 - `session_metadata(conversation_id, workspace_id, custom_title, pinned, total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens, updated_at)`
 - `ui_preferences(key, value_json)`
 - `deleted_sessions(conversation_id, deleted_at)`
+- `usage_events(id, conversation_id, workspace_id, model_id, model_family, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens, created_at)`
 
 ## 8. In-App Updater Contract
 

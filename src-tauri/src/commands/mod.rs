@@ -8,15 +8,17 @@ use crate::agy::session_manager::{
     SessionManager, StartSessionInput, UpdateSessionOptionsInput,
 };
 use crate::core::{
-    AgentOption, AgyHealthStatus, CliSettingsDocument, EffortLevel, ExecutionMode, McpServerInfo,
-    ModelOption, PermissionDecision, PluginInfo, SessionState, SessionSummary, TokenUsage,
-    Workspace,
+    now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
+    EffortLevel, ExecutionMode, McpServerInfo, ModelOption, ModelUsageOverview,
+    PermissionDecision, PluginInfo, SessionState, SessionSummary, TokenUsage, Workspace,
 };
 use crate::error::AppError;
 use crate::storage::AppStore;
 
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
 const MODELS_CACHE_KEY: &str = "agy_models_cache";
+const USAGE_CACHE_KEY: &str = "agy_usage_cache";
+const USAGE_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
 
 #[tauri::command]
 pub async fn check_agy_health(
@@ -324,4 +326,57 @@ pub fn read_cli_settings() -> Result<CliSettingsDocument, AppError> {
 #[tauri::command]
 pub fn update_cli_settings(patch: serde_json::Value) -> Result<CliSettingsDocument, AppError> {
     agy::update_cli_settings(patch)
+}
+
+#[tauri::command]
+pub async fn get_model_usage_overview(
+    store: State<'_, Arc<AppStore>>,
+    force_refresh: Option<bool>,
+) -> Result<ModelUsageOverview, AppError> {
+    let now = now_unix_ms();
+    let force = force_refresh.unwrap_or(false);
+    let local_by_family = store.aggregate_local_usage(now)?;
+
+    let cached_quota: Option<AccountQuotaSnapshot> = store
+        .get_preference(USAGE_CACHE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<AccountQuotaSnapshot>(&raw).ok());
+
+    if !force {
+        if let Some(cached) = cached_quota.as_ref() {
+            if now.saturating_sub(cached.fetched_at) < USAGE_CACHE_TTL_MS {
+                return Ok(ModelUsageOverview {
+                    quota: Some(AccountQuotaSnapshot {
+                        stale: false,
+                        ..cached.clone()
+                    }),
+                    quota_error: None,
+                    local_by_family,
+                    generated_at: now,
+                });
+            }
+        }
+    }
+
+    let override_path = store.get_agy_binary_override()?;
+    match agy::fetch_account_quota(override_path.as_deref()).await {
+        Ok(fresh) => {
+            if let Ok(json) = serde_json::to_string(&fresh) {
+                let _ = store.set_preference(USAGE_CACHE_KEY, &json);
+            }
+            Ok(ModelUsageOverview {
+                quota: Some(fresh),
+                quota_error: None,
+                local_by_family,
+                generated_at: now,
+            })
+        }
+        Err(err) => Ok(ModelUsageOverview {
+            quota: cached_quota.map(|c| AccountQuotaSnapshot { stale: true, ..c }),
+            quota_error: Some(err.to_payload()),
+            local_by_family,
+            generated_at: now,
+        }),
+    }
 }

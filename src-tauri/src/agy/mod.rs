@@ -9,10 +9,11 @@ use uuid::Uuid;
 
 use crate::agy::protocol::{
     parse_agents_list, parse_conversations_list, parse_mcp_list, parse_models_tsv,
-    parse_plugin_list,
+    parse_plugin_list, parse_usage_json,
 };
 use crate::core::{
-    AgentOption, AgyHealthStatus, CliSettingsDocument, McpServerInfo, ModelOption, PluginInfo,
+    now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
+    McpServerInfo, ModelOption, PluginInfo,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -387,6 +388,34 @@ pub async fn list_agents(override_path: Option<&str>) -> Result<Vec<AgentOption>
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     Ok(parse_agents_list(&stdout))
+}
+
+pub async fn fetch_account_quota(
+    override_path: Option<&str>,
+) -> Result<AccountQuotaSnapshot, AppError> {
+    let binary = resolve_binary_path(override_path).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::AgyNotFound,
+            "Antigravity CLI (agy) was not found on PATH or at the configured path.",
+        )
+    })?;
+
+    let output = hidden_cli_command(&binary)
+        .args(["usage", "--json"])
+        .output()
+        .await?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
+        return Err(AppError::with_details(
+            code,
+            "Failed to query account quota from `agy usage --json`",
+            stderr,
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_usage_json(&stdout, now_unix_ms())
 }
 
 pub fn default_cli_settings_path() -> Result<PathBuf, AppError> {

@@ -233,6 +233,93 @@ pub struct CliSettingsDocument {
     pub settings: serde_json::Map<String, Value>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelFamily {
+    Gemini,
+    Claude,
+    Gpt,
+    Other,
+}
+
+impl ModelFamily {
+    pub fn from_model_id(model_id: Option<&str>) -> Self {
+        let Some(raw) = model_id else {
+            return Self::Other;
+        };
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.contains("gemini") || lower.contains("orchestrator") {
+            Self::Gemini
+        } else if lower.contains("claude") {
+            Self::Claude
+        } else if lower.contains("gpt")
+            || lower.starts_with("o1")
+            || lower.starts_with("o3")
+            || lower.starts_with("o4")
+        {
+            Self::Gpt
+        } else {
+            Self::Other
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::Claude => "claude",
+            Self::Gpt => "gpt",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaBucket {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub window: String,
+    pub remaining_fraction: f64,
+    pub reset_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaGroup {
+    pub name: String,
+    pub description: String,
+    pub buckets: Vec<QuotaBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountQuotaSnapshot {
+    pub description: Option<String>,
+    pub groups: Vec<QuotaGroup>,
+    pub fetched_at: i64,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFamilyUsage {
+    pub family: ModelFamily,
+    pub turns_5h: u64,
+    pub usage_5h: TokenUsage,
+    pub turns_weekly: u64,
+    pub usage_weekly: TokenUsage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageOverview {
+    pub quota: Option<AccountQuotaSnapshot>,
+    pub quota_error: Option<ErrorPayload>,
+    pub local_by_family: Vec<LocalFamilyUsage>,
+    pub generated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {

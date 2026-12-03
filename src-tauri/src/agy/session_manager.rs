@@ -421,6 +421,13 @@ impl SessionManager {
                             None,
                             &st.usage,
                         );
+                        let _ = store.record_usage_event(
+                            &st.conversation_id,
+                            ws_id.as_deref(),
+                            st.model.as_deref(),
+                            &usage,
+                            now_unix_ms(),
+                        );
                         sink.emit(CoreEvent::UsageUpdate(UsageUpdateEvent {
                             session_id: session_clone.session_id.clone(),
                             usage: st.usage.clone(),
