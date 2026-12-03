@@ -417,6 +417,36 @@ pub fn extract_token_usage(value: &Value) -> Option<TokenUsage> {
     })
 }
 
+/// Extracts `(used_tokens, optional_max_tokens)` representing the active context window fill
+/// from an ACP `usage_update` notification or `session/prompt` result.
+pub fn extract_context_snapshot(value: &Value) -> Option<(u64, Option<u64>)> {
+    let update = value.get("update").unwrap_or(value);
+    let reported_max = update
+        .get("size")
+        .or_else(|| update.get("contextWindow"))
+        .or_else(|| update.get("maxTokens"))
+        .or_else(|| update.get("max_tokens"))
+        .and_then(Value::as_u64)
+        .filter(|&m| m > 0);
+
+    if let Some(used) = update
+        .get("used")
+        .or_else(|| update.get("contextUsed"))
+        .or_else(|| update.get("usedTokens"))
+        .and_then(Value::as_u64)
+    {
+        return Some((used, reported_max));
+    }
+
+    let usage = extract_token_usage(update)?;
+    let used = usage.input_tokens.saturating_add(usage.output_tokens);
+    if used > 0 {
+        Some((used, reported_max))
+    } else {
+        None
+    }
+}
+
 pub fn parse_models_tsv(stdout: &str) -> Vec<ModelOption> {
     let mut models = Vec::new();
     for line in stdout.lines() {
@@ -1013,5 +1043,25 @@ Installed plugins:
 
         let err = parse_usage_json("{invalid", 0).unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::AgyProtocolError);
+    }
+
+    #[test]
+    fn extracts_context_snapshot_from_acp_used_size_or_usage() {
+        let direct = json!({
+            "update": {
+                "sessionUpdate": "usage_update",
+                "used": 160000,
+                "size": 200000
+            }
+        });
+        assert_eq!(extract_context_snapshot(&direct), Some((160_000, Some(200_000))));
+
+        let from_usage = json!({
+            "usage": {
+                "input_tokens": 12000,
+                "output_tokens": 800
+            }
+        });
+        assert_eq!(extract_context_snapshot(&from_usage), Some((12_800, None)));
     }
 }

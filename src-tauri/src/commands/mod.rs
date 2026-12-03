@@ -10,7 +10,8 @@ use crate::agy::session_manager::{
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
     EffortLevel, ExecutionMode, McpServerInfo, ModelOption, ModelUsageOverview,
-    PermissionDecision, PluginInfo, SessionState, SessionSummary, TokenUsage, Workspace,
+    PermissionDecision, PluginInfo, SessionContextStatus, SessionState, SessionSummary,
+    TokenUsage, Workspace,
 };
 use crate::error::AppError;
 use crate::storage::AppStore;
@@ -379,4 +380,21 @@ pub async fn get_model_usage_overview(
             generated_at: now,
         }),
     }
+}
+
+#[tauri::command]
+pub async fn get_session_context(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<SessionContextStatus, AppError> {
+    manager.get_session_context(&session_id).await
+}
+
+#[tauri::command]
+pub async fn compact_session(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    instructions: Option<String>,
+) -> Result<(), AppError> {
+    manager.compact_session(&session_id, instructions).await
 }

@@ -10,9 +10,9 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
-    CoreEvent, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_STATE,
-    EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE,
-    EVENT_USAGE_UPDATE,
+    CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR,
+    EVENT_SESSION_STATE, EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE,
+    EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
@@ -46,6 +46,9 @@ impl EventSink for TauriEventSink {
             }
             CoreEvent::SessionError(p) => {
                 let _ = self.app.emit(EVENT_SESSION_ERROR, p);
+            }
+            CoreEvent::ContextUpdate(p) => {
+                let _ = self.app.emit(EVENT_CONTEXT_UPDATE, p);
             }
         }
     }
@@ -96,7 +99,9 @@ pub fn run() {
             commands::list_agents,
             commands::read_cli_settings,
             commands::update_cli_settings,
-            commands::get_model_usage_overview
+            commands::get_model_usage_overview,
+            commands::get_session_context,
+            commands::compact_session
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

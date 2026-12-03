@@ -187,6 +187,20 @@ export interface ModelUsageOverview {
   localByFamily: LocalFamilyUsage[];
   generatedAt: number; // Unix epoch ms
 }
+
+export type ContextAlertLevel = "normal" | "warning" | "critical";
+
+export interface SessionContextStatus {
+  sessionId: string;
+  usedTokens: number;
+  maxTokens: number;
+  remainingTokens: number;
+  fillRatio: number; // 0.0 to 1.0
+  level: ContextAlertLevel; // normal (<0.75), warning (>=0.75), critical (>=0.90)
+  shouldCompact: boolean;
+  estimatedLimit: boolean; // true when maxTokens came from model-family fallback (Gemini 1M, Claude/GPT 200k)
+  compactionCount: number;
+}
 ```
 
 ### 3.4 In-App Updater
@@ -274,6 +288,8 @@ export interface ErrorPayload {
 | `read_cli_settings` | `void` | `CliSettingsDocument` | Read `~/.gemini/antigravity-cli/settings.json` |
 | `update_cli_settings` | `{ patch: Record<string, unknown> }` | `CliSettingsDocument` | Partial-merge keys into `~/.gemini/antigravity-cli/settings.json` atomically, preserving unknown keys |
 | `get_model_usage_overview` | `{ forceRefresh?: boolean }` | `ModelUsageOverview` | Return official `agy usage --json` quotas (5-min SQLite cache + stale fallback) combined with local 5h/weekly token ledger by model family |
+| `get_session_context` | `{ sessionId: string }` | `SessionContextStatus` | Return live context window usage, alert level (75%/90%), and compaction counter for an active session |
+| `compact_session` | `{ sessionId: string, instructions?: string }` | `void` | Explicitly trigger `/compact [instructions]` on the active ACP session (human-in-the-loop) |
 
 ## 6. Tauri Events (Core -> UI)
 
@@ -287,6 +303,7 @@ export interface ErrorPayload {
 | `agy://turn-complete` | `{ sessionId: string, turnId: string, status: "success" \| "cancelled" \| "error", durationMs: number }` | Active turn completes |
 | `agy://stderr-line` | `{ sessionId: string \| null, line: string, timestamp: number }` | Diagnostic line received from `agy` `stderr` |
 | `agy://session-error` | `{ sessionId: string, error: ErrorPayload }` | Process crash, auth expiration, or protocol failure |
+| `agy://context-update` | `SessionContextStatus` | Active session context fill ratio, model window, or compaction count updates |
 
 ## 7. Local SQLite Schema
 

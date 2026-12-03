@@ -39,6 +39,7 @@ export const AGY_EVENTS = {
   TURN_COMPLETE: "agy://turn-complete",
   STDERR_LINE: "agy://stderr-line",
   SESSION_ERROR: "agy://session-error",
+  CONTEXT_UPDATE: "agy://context-update",
 } as const;
 
 export const PREF_KEYS = {
@@ -245,6 +246,20 @@ export interface ModelUsageOverview {
   quotaError: ErrorPayload | null;
   localByFamily: LocalFamilyUsage[];
   generatedAt: number;
+}
+
+export type ContextAlertLevel = "normal" | "warning" | "critical";
+
+export interface SessionContextStatus {
+  sessionId: string;
+  usedTokens: number;
+  maxTokens: number;
+  remainingTokens: number;
+  fillRatio: number;
+  level: ContextAlertLevel;
+  shouldCompact: boolean;
+  estimatedLimit: boolean;
+  compactionCount: number;
 }
 
 export interface UpdateStatus {
@@ -598,6 +613,41 @@ export async function getModelUsageOverview(
   return invoke<ModelUsageOverview>("get_model_usage_overview", { forceRefresh });
 }
 
+export async function getSessionContext(
+  sessionId: string
+): Promise<SessionContextStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId,
+      usedTokens: 5432,
+      maxTokens: 1_000_000,
+      remainingTokens: 994_568,
+      fillRatio: 0.005432,
+      level: "normal",
+      shouldCompact: false,
+      estimatedLimit: true,
+      compactionCount: 0,
+    };
+  }
+  return invoke<SessionContextStatus>("get_session_context", { sessionId });
+}
+
+export async function compactSession(input: {
+  sessionId: string;
+  instructions?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) {
+    const prompt = input.instructions?.trim()
+      ? `/compact ${input.instructions.trim()}`
+      : "/compact";
+    return previewSendPrompt({ sessionId: input.sessionId, text: prompt });
+  }
+  return invoke<void>("compact_session", {
+    sessionId: input.sessionId,
+    instructions: input.instructions ?? null,
+  });
+}
+
 export async function subscribeCoreEvents(
   handlers: CoreEventHandlers
 ): Promise<() => void> {
@@ -658,6 +708,14 @@ export async function subscribeCoreEvents(
     const fn = handlers.onSessionError;
     unlisteners.push(
       await listen<SessionErrorEvent>(AGY_EVENTS.SESSION_ERROR, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onContextUpdate) {
+    const fn = handlers.onContextUpdate;
+    unlisteners.push(
+      await listen<SessionContextStatus>(AGY_EVENTS.CONTEXT_UPDATE, (e) =>
         fn(e.payload)
       )
     );

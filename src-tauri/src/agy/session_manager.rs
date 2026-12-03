@@ -17,8 +17,8 @@ use crate::agy::protocol::{
     build_cancel_notification, build_initialize_request, build_permission_response,
     build_prompt_request, build_session_load_request, build_session_new_request,
     build_set_config_option_request, build_set_effort_request, build_set_mode_request,
-    extract_token_usage, parse_acp_line, parse_permission_request, translate_session_update,
-    AcpInbound, ParsedPermissionRequest,
+    extract_context_snapshot, extract_token_usage, parse_acp_line, parse_permission_request,
+    translate_session_update, AcpInbound, ParsedPermissionRequest,
 };
 #[cfg(windows)]
 use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
@@ -46,9 +46,9 @@ type AcpChild = HiddenChildHandle;
 #[cfg(not(windows))]
 type AcpChild = Child;
 use crate::core::{
-    now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, PermissionDecision, SessionErrorEvent,
-    SessionState, SessionStatus, StderrLineEvent, TokenUsage, TurnCompleteEvent,
-    TurnCompleteStatus, UsageUpdateEvent,
+    now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, PermissionDecision, SessionContextStatus,
+    SessionErrorEvent, SessionState, SessionStatus, StderrLineEvent, TokenUsage,
+    TurnCompleteEvent, TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::storage::AppStore;
@@ -161,13 +161,50 @@ impl AcpWorker {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct ContextMetrics {
+    used_tokens: u64,
+    reported_max_tokens: Option<u64>,
+    compaction_count: u32,
+}
+
 struct ActiveSession {
     session_id: String,
     acp_session_id: String,
     worker: Arc<AcpWorker>,
     state: RwLock<SessionState>,
+    context: RwLock<ContextMetrics>,
     active_turn_id: RwLock<Option<String>>,
     pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
+}
+
+impl ActiveSession {
+    async fn snapshot_context(&self) -> SessionContextStatus {
+        let model = self.state.read().await.model.clone();
+        let m = *self.context.read().await;
+        SessionContextStatus::compute(
+            self.session_id.clone(),
+            model.as_deref(),
+            m.used_tokens,
+            m.reported_max_tokens,
+            m.compaction_count,
+        )
+    }
+
+    async fn update_context_from_value(&self, value: &Value, sink: &dyn EventSink) {
+        let Some((used, reported_max)) = extract_context_snapshot(value) else {
+            return;
+        };
+        {
+            let mut m = self.context.write().await;
+            m.used_tokens = used;
+            if let Some(max) = reported_max {
+                m.reported_max_tokens = Some(max);
+            }
+        }
+        let status = self.snapshot_context().await;
+        sink.emit(CoreEvent::ContextUpdate(status));
+    }
 }
 
 pub struct SessionManager {
@@ -347,6 +384,7 @@ impl SessionManager {
             acp_session_id: acp_sid.clone(),
             worker: Arc::clone(&worker),
             state: RwLock::new(initial_state.clone()),
+            context: RwLock::new(ContextMetrics::default()),
             active_turn_id: RwLock::new(None),
             pending_permissions: Mutex::new(HashMap::new()),
         });
@@ -409,6 +447,8 @@ impl SessionManager {
 
         self.sink
             .emit(CoreEvent::SessionState(initial_state.clone()));
+        let initial_ctx = active.snapshot_context().await;
+        self.sink.emit(CoreEvent::ContextUpdate(initial_ctx));
         Ok(initial_state)
     }
 
@@ -476,6 +516,9 @@ impl SessionManager {
                             usage: st.usage.clone(),
                         }));
                     }
+                    session_clone
+                        .update_context_from_value(&val, sink.as_ref())
+                        .await;
                     let stop_reason = val
                         .get("stopReason")
                         .and_then(Value::as_str)
@@ -615,7 +658,39 @@ impl SessionManager {
 
         let updated = session.state.read().await.clone();
         self.sink.emit(CoreEvent::SessionState(updated.clone()));
+        if input.model.is_some() {
+            let ctx = session.snapshot_context().await;
+            self.sink.emit(CoreEvent::ContextUpdate(ctx));
+        }
         Ok(updated)
+    }
+
+    pub async fn get_session_context(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionContextStatus, AppError> {
+        let session = self.get_session(session_id).await?;
+        Ok(session.snapshot_context().await)
+    }
+
+    pub async fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<String>,
+    ) -> Result<(), AppError> {
+        let session = self.get_session(session_id).await?;
+        let prompt = match instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(extra) => format!("/compact {extra}"),
+            None => "/compact".to_string(),
+        };
+        self.send_prompt(session_id, prompt, vec![]).await?;
+        {
+            let mut m = session.context.write().await;
+            m.compaction_count = m.compaction_count.saturating_add(1);
+        }
+        let ctx = session.snapshot_context().await;
+        self.sink.emit(CoreEvent::ContextUpdate(ctx));
+        Ok(())
     }
 
     pub async fn close_session(&self, session_id: &str) -> Result<(), AppError> {
@@ -766,6 +841,9 @@ fn spawn_stdout_reader_with_pipe(
                             {
                                 sink.emit(ev);
                             }
+                            session
+                                .update_context_from_value(&params, sink.as_ref())
+                                .await;
                         }
                     }
                 }
@@ -900,6 +978,15 @@ mod tests {
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
 
         let err = mgr.close_session("missing-session").await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr.get_session_context("missing-session").await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr
+            .compact_session("missing-session", None)
+            .await
+            .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
     }
 }

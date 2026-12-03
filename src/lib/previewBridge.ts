@@ -9,6 +9,7 @@ import type {
   PermissionDecision,
   PermissionRequest,
   PluginInfo,
+  SessionContextStatus,
   SessionErrorEvent,
   SessionState,
   SessionSummary,
@@ -32,6 +33,7 @@ export interface CoreEventHandlers {
   onTurnComplete?: (payload: TurnCompleteEvent) => void;
   onStderrLine?: (payload: StderrLineEvent) => void;
   onSessionError?: (payload: SessionErrorEvent) => void;
+  onContextUpdate?: (payload: SessionContextStatus) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();

@@ -11,6 +11,7 @@ pub const EVENT_USAGE_UPDATE: &str = "agy://usage-update";
 pub const EVENT_TURN_COMPLETE: &str = "agy://turn-complete";
 pub const EVENT_STDERR_LINE: &str = "agy://stderr-line";
 pub const EVENT_SESSION_ERROR: &str = "agy://session-error";
+pub const EVENT_CONTEXT_UPDATE: &str = "agy://context-update";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -320,6 +321,75 @@ pub struct ModelUsageOverview {
     pub generated_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ContextAlertLevel {
+    Normal,
+    Warning,
+    Critical,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionContextStatus {
+    pub session_id: String,
+    pub used_tokens: u64,
+    pub max_tokens: u64,
+    pub remaining_tokens: u64,
+    pub fill_ratio: f64,
+    pub level: ContextAlertLevel,
+    pub should_compact: bool,
+    pub estimated_limit: bool,
+    pub compaction_count: u32,
+}
+
+pub const CONTEXT_WARNING_THRESHOLD: f64 = 0.75;
+pub const CONTEXT_CRITICAL_THRESHOLD: f64 = 0.90;
+
+impl SessionContextStatus {
+    pub fn default_window_for_model(model_id: Option<&str>) -> u64 {
+        match ModelFamily::from_model_id(model_id) {
+            ModelFamily::Gemini => 1_000_000,
+            ModelFamily::Claude | ModelFamily::Gpt | ModelFamily::Other => 200_000,
+        }
+    }
+
+    pub fn compute(
+        session_id: impl Into<String>,
+        model_id: Option<&str>,
+        used_tokens: u64,
+        reported_max_tokens: Option<u64>,
+        compaction_count: u32,
+    ) -> Self {
+        let (max_tokens, estimated_limit) = match reported_max_tokens.filter(|&m| m > 0) {
+            Some(exact) => (exact, false),
+            None => (Self::default_window_for_model(model_id), true),
+        };
+
+        let remaining_tokens = max_tokens.saturating_sub(used_tokens);
+        let fill_ratio = (used_tokens as f64 / max_tokens as f64).clamp(0.0, 1.0);
+        let level = if fill_ratio >= CONTEXT_CRITICAL_THRESHOLD {
+            ContextAlertLevel::Critical
+        } else if fill_ratio >= CONTEXT_WARNING_THRESHOLD {
+            ContextAlertLevel::Warning
+        } else {
+            ContextAlertLevel::Normal
+        };
+
+        Self {
+            session_id: session_id.into(),
+            used_tokens,
+            max_tokens,
+            remaining_tokens,
+            fill_ratio,
+            level,
+            should_compact: level != ContextAlertLevel::Normal,
+            estimated_limit,
+            compaction_count,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
@@ -396,6 +466,7 @@ pub enum CoreEvent {
     TurnComplete(TurnCompleteEvent),
     StderrLine(StderrLineEvent),
     SessionError(SessionErrorEvent),
+    ContextUpdate(SessionContextStatus),
 }
 
 pub fn now_unix_ms() -> i64 {
@@ -403,4 +474,52 @@ pub fn now_unix_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_context_thresholds_and_model_fallbacks() {
+        let normal = SessionContextStatus::compute(
+            "s1",
+            Some("gemini-4-neon-high"),
+            500_000,
+            None,
+            0,
+        );
+        assert_eq!(normal.max_tokens, 1_000_000);
+        assert!(normal.estimated_limit);
+        assert_eq!(normal.level, ContextAlertLevel::Normal);
+        assert!(!normal.should_compact);
+
+        let warning = SessionContextStatus::compute(
+            "s1",
+            Some("claude-opus-5-5-high"),
+            150_000,
+            None,
+            0,
+        );
+        assert_eq!(warning.max_tokens, 200_000);
+        assert_eq!(warning.level, ContextAlertLevel::Warning);
+        assert!(warning.should_compact);
+
+        let critical = SessionContextStatus::compute(
+            "s1",
+            Some("claude-opus-5-5-high"),
+            185_000,
+            Some(200_000),
+            1,
+        );
+        assert!(!critical.estimated_limit);
+        assert_eq!(critical.level, ContextAlertLevel::Critical);
+        assert!(critical.should_compact);
+        assert_eq!(critical.remaining_tokens, 15_000);
+        assert_eq!(critical.compaction_count, 1);
+
+        let clamped = SessionContextStatus::compute("s1", None, 999_999, Some(100_000), 0);
+        assert_eq!(clamped.fill_ratio, 1.0);
+        assert_eq!(clamped.remaining_tokens, 0);
+    }
 }
