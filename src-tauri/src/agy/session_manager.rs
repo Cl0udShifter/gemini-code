@@ -1,0 +1,681 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
+use tokio::sync::{oneshot, Mutex, RwLock};
+use uuid::Uuid;
+
+use crate::agy::protocol::{
+    build_cancel_notification, build_initialize_request, build_permission_response,
+    build_prompt_request, build_session_load_request, build_session_new_request,
+    build_set_config_option_request, build_set_effort_request, build_set_mode_request,
+    extract_token_usage, parse_acp_line, parse_permission_request, translate_session_update,
+    AcpInbound, ParsedPermissionRequest,
+};
+use crate::agy::{classify_stderr, hidden_command, resolve_binary_path};
+use crate::core::{
+    now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, PermissionDecision, SessionErrorEvent,
+    SessionState, SessionStatus, StderrLineEvent, TokenUsage, TurnCompleteEvent,
+    TurnCompleteStatus, UsageUpdateEvent,
+};
+use crate::error::{AppError, ErrorCode};
+use crate::storage::AppStore;
+
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: CoreEvent);
+}
+
+#[derive(Debug, Clone)]
+pub struct StartSessionInput {
+    pub workspace_path: String,
+    pub conversation_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<EffortLevel>,
+    pub mode: Option<ExecutionMode>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateSessionOptionsInput {
+    pub session_id: String,
+    pub model: Option<String>,
+    pub effort: Option<EffortLevel>,
+    pub mode: Option<ExecutionMode>,
+}
+
+struct ActiveSession {
+    session_id: String,
+    acp_session_id: RwLock<String>,
+    state: RwLock<SessionState>,
+    active_turn_id: RwLock<Option<String>>,
+    next_rpc_id: AtomicU64,
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Mutex<Child>,
+    pending_rpcs: Mutex<HashMap<String, oneshot::Sender<Result<Value, AppError>>>>,
+    pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
+}
+
+impl ActiveSession {
+    fn alloc_id(&self) -> u64 {
+        self.next_rpc_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    async fn send_json(&self, payload: &Value) -> Result<(), AppError> {
+        let mut line = serde_json::to_string(payload).map_err(|err| {
+            AppError::with_details(
+                ErrorCode::AgyProtocolError,
+                "Failed to serialize JSON-RPC frame",
+                err.to_string(),
+            )
+        })?;
+        line.push('\n');
+
+        let mut guard = self.stdin.lock().await;
+        let stdin = guard.as_mut().ok_or_else(|| {
+            AppError::new(
+                ErrorCode::AgyProcessCrashed,
+                "agy acp stdin is already closed",
+            )
+        })?;
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.flush().await?;
+        Ok(())
+    }
+
+    async fn call_rpc(&self, payload: Value, timeout: Duration) -> Result<Value, AppError> {
+        let id_key = payload
+            .get("id")
+            .map(ToString::to_string)
+            .ok_or_else(|| AppError::new(ErrorCode::AgyProtocolError, "RPC missing id"))?;
+
+        let (tx, rx) = oneshot::channel();
+        self.pending_rpcs.lock().await.insert(id_key.clone(), tx);
+
+        if let Err(err) = self.send_json(&payload).await {
+            self.pending_rpcs.lock().await.remove(&id_key);
+            return Err(err);
+        }
+
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(AppError::new(
+                ErrorCode::AgyProcessCrashed,
+                "agy acp exited before replying to RPC request",
+            )),
+            Err(_) => {
+                self.pending_rpcs.lock().await.remove(&id_key);
+                Err(AppError::new(
+                    ErrorCode::AgyTimeout,
+                    "Timed out waiting for agy acp response",
+                ))
+            }
+        }
+    }
+}
+
+pub struct SessionManager {
+    sink: Arc<dyn EventSink>,
+    store: Arc<AppStore>,
+    sessions: RwLock<HashMap<String, Arc<ActiveSession>>>,
+}
+
+impl SessionManager {
+    pub fn new(sink: Arc<dyn EventSink>, store: Arc<AppStore>) -> Self {
+        Self {
+            sink,
+            store,
+            sessions: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub async fn start_session(&self, input: StartSessionInput) -> Result<SessionState, AppError> {
+        let ws_path = input.workspace_path.trim();
+        if ws_path.is_empty() || !Path::new(ws_path).is_dir() {
+            return Err(AppError::with_details(
+                ErrorCode::WorkspaceNotFound,
+                "Workspace directory does not exist",
+                ws_path,
+            ));
+        }
+
+        let override_path = self.store.get_agy_binary_override()?;
+        let binary = resolve_binary_path(override_path.as_deref()).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::AgyNotFound,
+                "Antigravity CLI (agy) was not found on PATH or at the configured path.",
+            )
+        })?;
+
+        let mut cmd = hidden_command(&binary);
+        cmd.args(["acp", "--stdio"])
+            .current_dir(ws_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd.spawn().map_err(|err| {
+            AppError::with_details(
+                ErrorCode::AgyProcessCrashed,
+                "Failed to spawn hidden agy acp process",
+                err.to_string(),
+            )
+        })?;
+
+        let stdin = child.stdin.take().ok_or_else(|| {
+            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdin")
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stdout")
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            AppError::new(ErrorCode::AgyProcessCrashed, "Failed to capture agy stderr")
+        })?;
+
+        let session_id = Uuid::new_v4().to_string();
+        let initial_state = SessionState {
+            session_id: session_id.clone(),
+            conversation_id: input
+                .conversation_id
+                .clone()
+                .unwrap_or_else(|| session_id.clone()),
+            workspace_path: ws_path.to_string(),
+            status: SessionStatus::Idle,
+            model: input.model.clone(),
+            effort: input.effort.unwrap_or_default(),
+            mode: input.mode.unwrap_or_default(),
+            usage: TokenUsage::default(),
+        };
+
+        let active = Arc::new(ActiveSession {
+            session_id: session_id.clone(),
+            acp_session_id: RwLock::new(String::new()),
+            state: RwLock::new(initial_state),
+            active_turn_id: RwLock::new(None),
+            next_rpc_id: AtomicU64::new(1),
+            stdin: Mutex::new(Some(stdin)),
+            child: Mutex::new(child),
+            pending_rpcs: Mutex::new(HashMap::new()),
+            pending_permissions: Mutex::new(HashMap::new()),
+        });
+
+        spawn_stdout_reader_with_pipe(Arc::clone(&active), stdout, Arc::clone(&self.sink));
+        spawn_stderr_reader(session_id.clone(), stderr, Arc::clone(&self.sink));
+
+        // 1. ACP initialize handshake
+        let init_id = active.alloc_id();
+        active
+            .call_rpc(build_initialize_request(init_id), Duration::from_secs(15))
+            .await?;
+
+        // 2. Create or resume ACP session
+        let sess_rpc_id = active.alloc_id();
+        let sess_req = match input.conversation_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(conv_id) => build_session_load_request(sess_rpc_id, conv_id, ws_path),
+            None => build_session_new_request(sess_rpc_id, ws_path),
+        };
+        let sess_res = active.call_rpc(sess_req, Duration::from_secs(20)).await?;
+        let acp_sid = sess_res
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .or_else(|| input.conversation_id.clone())
+            .unwrap_or_else(|| session_id.clone());
+
+        *active.acp_session_id.write().await = acp_sid.clone();
+        {
+            let mut st = active.state.write().await;
+            st.conversation_id = acp_sid.clone();
+        }
+
+        // 3. Apply optional startup overrides (mode / model / effort)
+        if let Some(mode) = input.mode {
+            let id = active.alloc_id();
+            let _ = active
+                .call_rpc(
+                    build_set_mode_request(id, &acp_sid, mode),
+                    Duration::from_secs(10),
+                )
+                .await;
+        }
+        if let Some(ref model) = input.model {
+            let id = active.alloc_id();
+            let _ = active
+                .call_rpc(
+                    build_set_config_option_request(id, &acp_sid, "model", model),
+                    Duration::from_secs(10),
+                )
+                .await;
+        }
+        if let Some(effort) = input.effort {
+            let id = active.alloc_id();
+            let _ = active
+                .call_rpc(
+                    build_set_effort_request(id, &acp_sid, effort),
+                    Duration::from_secs(10),
+                )
+                .await;
+        }
+
+        let final_state = active.state.read().await.clone();
+        self.sessions
+            .write()
+            .await
+            .insert(session_id.clone(), active);
+
+        let ws_id = self.store.find_workspace_id_by_path(ws_path).ok().flatten();
+        let _ = self.store.upsert_session_metadata(
+            &final_state.conversation_id,
+            ws_id.as_deref(),
+            None,
+            &final_state.usage,
+        );
+
+        self.sink
+            .emit(CoreEvent::SessionState(final_state.clone()));
+        Ok(final_state)
+    }
+
+    pub async fn send_prompt(
+        &self,
+        session_id: &str,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), AppError> {
+        if text.trim().is_empty() && attachments.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Prompt text cannot be empty",
+            ));
+        }
+
+        let session = self.get_session(session_id).await?;
+        let acp_sid = session.acp_session_id.read().await.clone();
+        let turn_id = Uuid::new_v4().to_string();
+        *session.active_turn_id.write().await = Some(turn_id.clone());
+
+        {
+            let mut st = session.state.write().await;
+            st.status = SessionStatus::Running;
+            self.sink.emit(CoreEvent::SessionState(st.clone()));
+        }
+
+        let rpc_id = session.alloc_id();
+        let req = build_prompt_request(rpc_id, &acp_sid, &text, &attachments);
+        let sink = Arc::clone(&self.sink);
+        let store = Arc::clone(&self.store);
+        let session_clone = Arc::clone(&session);
+        let started_at = Instant::now();
+
+        tokio::spawn(async move {
+            let res = session_clone
+                .call_rpc(req, Duration::from_secs(60 * 30))
+                .await;
+            let duration_ms = started_at.elapsed().as_millis() as u64;
+
+            let status = match res {
+                Ok(val) => {
+                    if let Some(usage) = extract_token_usage(&val) {
+                        let mut st = session_clone.state.write().await;
+                        st.usage.accumulate(&usage);
+                        let ws_id = store
+                            .find_workspace_id_by_path(&st.workspace_path)
+                            .ok()
+                            .flatten();
+                        let _ = store.upsert_session_metadata(
+                            &st.conversation_id,
+                            ws_id.as_deref(),
+                            None,
+                            &st.usage,
+                        );
+                        sink.emit(CoreEvent::UsageUpdate(UsageUpdateEvent {
+                            session_id: session_clone.session_id.clone(),
+                            usage: st.usage.clone(),
+                        }));
+                    }
+                    let stop_reason = val
+                        .get("stopReason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("end_turn");
+                    if stop_reason == "cancelled" {
+                        TurnCompleteStatus::Cancelled
+                    } else {
+                        TurnCompleteStatus::Success
+                    }
+                }
+                Err(err) => {
+                    sink.emit(CoreEvent::SessionError(SessionErrorEvent {
+                        session_id: session_clone.session_id.clone(),
+                        error: err.to_payload(),
+                    }));
+                    TurnCompleteStatus::Error
+                }
+            };
+
+            *session_clone.active_turn_id.write().await = None;
+            {
+                let mut st = session_clone.state.write().await;
+                st.status = if status == TurnCompleteStatus::Error {
+                    SessionStatus::Error
+                } else {
+                    SessionStatus::Idle
+                };
+                sink.emit(CoreEvent::SessionState(st.clone()));
+            }
+            sink.emit(CoreEvent::TurnComplete(TurnCompleteEvent {
+                session_id: session_clone.session_id.clone(),
+                turn_id,
+                status,
+                duration_ms,
+            }));
+        });
+
+        Ok(())
+    }
+
+    pub async fn cancel_turn(&self, session_id: &str) -> Result<(), AppError> {
+        let session = self.get_session(session_id).await?;
+        let acp_sid = session.acp_session_id.read().await.clone();
+        session.send_json(&build_cancel_notification(&acp_sid)).await?;
+
+        // Give `agy acp` up to 3s to settle cancellation gracefully; otherwise terminate child cleanly.
+        let session_clone = Arc::clone(&session);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if session_clone.active_turn_id.read().await.is_some() {
+                let _ = session_clone.child.lock().await.kill().await;
+            }
+        });
+
+        Ok(())
+    }
+
+    pub async fn respond_permission(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<(), AppError> {
+        let session = self.get_session(session_id).await?;
+        let pending = session
+            .pending_permissions
+            .lock()
+            .await
+            .remove(request_id)
+            .ok_or_else(|| {
+                AppError::with_details(
+                    ErrorCode::InvalidInput,
+                    "No pending permission request with that id",
+                    request_id,
+                )
+            })?;
+
+        let response = build_permission_response(
+            pending.rpc_id,
+            decision,
+            pending.allow_option_id.as_deref(),
+            pending.deny_option_id.as_deref(),
+        );
+        session.send_json(&response).await?;
+
+        let mut st = session.state.write().await;
+        st.status = SessionStatus::Running;
+        self.sink.emit(CoreEvent::SessionState(st.clone()));
+        Ok(())
+    }
+
+    pub async fn update_session_options(
+        &self,
+        input: UpdateSessionOptionsInput,
+    ) -> Result<SessionState, AppError> {
+        let session = self.get_session(&input.session_id).await?;
+        let acp_sid = session.acp_session_id.read().await.clone();
+
+        if let Some(mode) = input.mode {
+            let id = session.alloc_id();
+            session
+                .call_rpc(
+                    build_set_mode_request(id, &acp_sid, mode),
+                    Duration::from_secs(10),
+                )
+                .await?;
+            session.state.write().await.mode = mode;
+        }
+        if let Some(ref model) = input.model {
+            let id = session.alloc_id();
+            session
+                .call_rpc(
+                    build_set_config_option_request(id, &acp_sid, "model", model),
+                    Duration::from_secs(10),
+                )
+                .await?;
+            session.state.write().await.model = Some(model.clone());
+        }
+        if let Some(effort) = input.effort {
+            let id = session.alloc_id();
+            session
+                .call_rpc(
+                    build_set_effort_request(id, &acp_sid, effort),
+                    Duration::from_secs(10),
+                )
+                .await?;
+            session.state.write().await.effort = effort;
+        }
+
+        let updated = session.state.read().await.clone();
+        self.sink.emit(CoreEvent::SessionState(updated.clone()));
+        Ok(updated)
+    }
+
+    pub async fn close_session(&self, session_id: &str) -> Result<(), AppError> {
+        let session = self
+            .sessions
+            .write()
+            .await
+            .remove(session_id)
+            .ok_or_else(|| {
+                AppError::with_details(
+                    ErrorCode::SessionNotFound,
+                    "Session not found",
+                    session_id,
+                )
+            })?;
+
+        *session.stdin.lock().await = None;
+        let _ = session.child.lock().await.kill().await;
+        Ok(())
+    }
+
+    pub async fn shutdown_all(&self) {
+        let drained: Vec<Arc<ActiveSession>> = {
+            let mut map = self.sessions.write().await;
+            map.drain().map(|(_, s)| s).collect()
+        };
+        for session in drained {
+            *session.stdin.lock().await = None;
+            let _ = session.child.lock().await.kill().await;
+        }
+    }
+
+    async fn get_session(&self, session_id: &str) -> Result<Arc<ActiveSession>, AppError> {
+        self.sessions
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| {
+                AppError::with_details(
+                    ErrorCode::SessionNotFound,
+                    "Session not found",
+                    session_id,
+                )
+            })
+    }
+}
+
+fn spawn_stdout_reader_with_pipe(
+    session: Arc<ActiveSession>,
+    stdout: tokio::process::ChildStdout,
+    sink: Arc<dyn EventSink>,
+) {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match parse_acp_line(trimmed) {
+                Ok(AcpInbound::Response { id, result, error }) => {
+                    let key = id.to_string();
+                    if let Some(tx) = session.pending_rpcs.lock().await.remove(&key) {
+                        if let Some(err_val) = error {
+                            let msg = err_val
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("agy acp returned JSON-RPC error")
+                                .to_string();
+                            let code = classify_stderr(&msg).unwrap_or(ErrorCode::AgyProtocolError);
+                            let _ = tx.send(Err(AppError::with_details(
+                                code,
+                                msg,
+                                err_val.to_string(),
+                            )));
+                        } else {
+                            let _ = tx.send(Ok(result.unwrap_or(Value::Null)));
+                        }
+                    }
+                }
+                Ok(AcpInbound::Notification { method, params }) => {
+                    if method == "session/update" {
+                        let turn_id = session
+                            .active_turn_id
+                            .read()
+                            .await
+                            .clone()
+                            .unwrap_or_else(|| "session".to_string());
+                        if let Some(ev) =
+                            translate_session_update(&session.session_id, &turn_id, &params)
+                        {
+                            sink.emit(ev);
+                        }
+                    }
+                }
+                Ok(AcpInbound::Request { id, method, params }) => {
+                    if method == "session/request_permission" {
+                        let parsed = parse_permission_request(&session.session_id, id, &params);
+                        let req_payload = parsed.request.clone();
+                        session
+                            .pending_permissions
+                            .lock()
+                            .await
+                            .insert(req_payload.request_id.clone(), parsed);
+
+                        {
+                            let mut st = session.state.write().await;
+                            st.status = SessionStatus::AwaitingPermission;
+                            sink.emit(CoreEvent::SessionState(st.clone()));
+                        }
+                        sink.emit(CoreEvent::PermissionRequest(req_payload));
+                    }
+                }
+                Err(err) => {
+                    sink.emit(CoreEvent::SessionError(SessionErrorEvent {
+                        session_id: session.session_id.clone(),
+                        error: err.to_payload(),
+                    }));
+                }
+            }
+        }
+
+        // EOF: resolve any still-pending RPCs as crashed so callers never hang.
+        let mut pending = session.pending_rpcs.lock().await;
+        for (_, tx) in pending.drain() {
+            let _ = tx.send(Err(AppError::new(
+                ErrorCode::AgyProcessCrashed,
+                "agy acp stdout closed unexpectedly",
+            )));
+        }
+    });
+}
+
+fn spawn_stderr_reader(
+    session_id: String,
+    stderr: tokio::process::ChildStderr,
+    sink: Arc<dyn EventSink>,
+) {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(code) = classify_stderr(&line) {
+                sink.emit(CoreEvent::SessionError(SessionErrorEvent {
+                    session_id: session_id.clone(),
+                    error: AppError::with_details(code, "agy reported an error", &line)
+                        .to_payload(),
+                }));
+            }
+            sink.emit(CoreEvent::StderrLine(StderrLineEvent {
+                session_id: Some(session_id.clone()),
+                line,
+                timestamp: now_unix_ms(),
+            }));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NullSink;
+    impl EventSink for NullSink {
+        fn emit(&self, _event: CoreEvent) {}
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_workspace_and_unknown_sessions() {
+        let store = Arc::new(AppStore::open_in_memory().unwrap());
+        let mgr = SessionManager::new(Arc::new(NullSink), store);
+
+        let err = mgr
+            .start_session(StartSessionInput {
+                workspace_path: "C:\\nonexistent\\gemini-code-404".to_string(),
+                conversation_id: None,
+                model: None,
+                effort: None,
+                mode: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::WorkspaceNotFound);
+
+        let err = mgr
+            .send_prompt("missing-session", "hello".to_string(), vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr
+            .send_prompt("missing-session", "   ".to_string(), vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::InvalidInput);
+
+        let err = mgr.cancel_turn("missing-session").await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr
+            .respond_permission("missing-session", "req-1", PermissionDecision::AllowOnce)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr.close_session("missing-session").await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+    }
+}

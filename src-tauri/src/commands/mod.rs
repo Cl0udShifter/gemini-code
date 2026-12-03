@@ -1,7 +1,189 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tauri::State;
+
 use crate::agy;
-use crate::core::AgyHealthStatus;
+use crate::agy::session_manager::{
+    SessionManager, StartSessionInput, UpdateSessionOptionsInput,
+};
+use crate::core::{
+    AgyHealthStatus, EffortLevel, ExecutionMode, ModelOption, PermissionDecision, SessionState,
+    SessionSummary, TokenUsage, Workspace,
+};
+use crate::error::AppError;
+use crate::storage::AppStore;
 
 #[tauri::command]
-pub async fn check_agy_health(override_path: Option<String>) -> AgyHealthStatus {
-    agy::check_health(override_path.as_deref()).await
+pub async fn check_agy_health(
+    store: State<'_, Arc<AppStore>>,
+    override_path: Option<String>,
+) -> Result<AgyHealthStatus, AppError> {
+    let effective = match override_path {
+        Some(path) if !path.trim().is_empty() => Some(path),
+        _ => store.get_agy_binary_override()?,
+    };
+    Ok(agy::check_health(effective.as_deref()).await)
+}
+
+#[tauri::command]
+pub fn get_ui_preference(
+    store: State<'_, Arc<AppStore>>,
+    key: String,
+) -> Result<Option<String>, AppError> {
+    store.get_preference(&key)
+}
+
+#[tauri::command]
+pub fn set_ui_preference(
+    store: State<'_, Arc<AppStore>>,
+    key: String,
+    value_json: String,
+) -> Result<(), AppError> {
+    store.set_preference(&key, &value_json)
+}
+
+#[tauri::command]
+pub fn list_workspaces(store: State<'_, Arc<AppStore>>) -> Result<Vec<Workspace>, AppError> {
+    store.list_workspaces()
+}
+
+#[tauri::command]
+pub fn add_workspace(
+    store: State<'_, Arc<AppStore>>,
+    path: String,
+    label: Option<String>,
+) -> Result<Workspace, AppError> {
+    store.add_workspace(&path, label.as_deref())
+}
+
+#[tauri::command]
+pub fn remove_workspace(
+    store: State<'_, Arc<AppStore>>,
+    workspace_id: String,
+) -> Result<(), AppError> {
+    store.remove_workspace(&workspace_id)
+}
+
+#[tauri::command]
+pub async fn list_sessions(
+    store: State<'_, Arc<AppStore>>,
+    workspace_id: Option<String>,
+) -> Result<Vec<SessionSummary>, AppError> {
+    let local_rows = store.list_session_metadata(workspace_id.as_deref())?;
+    let mut merged: HashMap<String, SessionSummary> = local_rows
+        .into_iter()
+        .map(|s| (s.conversation_id.clone(), s))
+        .collect();
+
+    if workspace_id.is_none() {
+        let override_path = store.get_agy_binary_override()?;
+        if let Ok(cli_rows) = agy::list_conversations(override_path.as_deref()).await {
+            for (conv_id, title) in cli_rows {
+                merged.entry(conv_id.clone()).or_insert(SessionSummary {
+                    conversation_id: conv_id,
+                    workspace_id: None,
+                    title,
+                    pinned: false,
+                    updated_at: 0,
+                    usage: TokenUsage::default(),
+                });
+            }
+        }
+    }
+
+    let mut list: Vec<SessionSummary> = merged.into_values().collect();
+    list.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.conversation_id.cmp(&b.conversation_id))
+    });
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn start_session(
+    manager: State<'_, Arc<SessionManager>>,
+    workspace_path: String,
+    conversation_id: Option<String>,
+    model: Option<String>,
+    effort: Option<EffortLevel>,
+    mode: Option<ExecutionMode>,
+) -> Result<SessionState, AppError> {
+    manager
+        .start_session(StartSessionInput {
+            workspace_path,
+            conversation_id,
+            model,
+            effort,
+            mode,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn close_session(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<(), AppError> {
+    manager.close_session(&session_id).await
+}
+
+#[tauri::command]
+pub async fn send_prompt(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    text: String,
+    attachments: Option<Vec<String>>,
+) -> Result<(), AppError> {
+    manager
+        .send_prompt(&session_id, text, attachments.unwrap_or_default())
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_turn(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<(), AppError> {
+    manager.cancel_turn(&session_id).await
+}
+
+#[tauri::command]
+pub async fn respond_permission(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    request_id: String,
+    decision: PermissionDecision,
+) -> Result<(), AppError> {
+    manager
+        .respond_permission(&session_id, &request_id, decision)
+        .await
+}
+
+#[tauri::command]
+pub async fn update_session_options(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    model: Option<String>,
+    effort: Option<EffortLevel>,
+    mode: Option<ExecutionMode>,
+) -> Result<SessionState, AppError> {
+    manager
+        .update_session_options(UpdateSessionOptionsInput {
+            session_id,
+            model,
+            effort,
+            mode,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn list_models(
+    store: State<'_, Arc<AppStore>>,
+) -> Result<Vec<ModelOption>, AppError> {
+    let override_path = store.get_agy_binary_override()?;
+    agy::list_models(override_path.as_deref()).await
 }

@@ -4,10 +4,55 @@ pub mod core;
 pub mod error;
 pub mod storage;
 
-use tauri::Manager;
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+
+use crate::agy::session_manager::{EventSink, SessionManager};
+use crate::core::{
+    CoreEvent, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_STATE,
+    EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE,
+    EVENT_USAGE_UPDATE,
+};
+use crate::storage::AppStore;
+
+struct TauriEventSink {
+    app: AppHandle,
+}
+
+impl EventSink for TauriEventSink {
+    fn emit(&self, event: CoreEvent) {
+        match event {
+            CoreEvent::SessionState(p) => {
+                let _ = self.app.emit(EVENT_SESSION_STATE, p);
+            }
+            CoreEvent::TextDelta(p) => {
+                let _ = self.app.emit(EVENT_TEXT_DELTA, p);
+            }
+            CoreEvent::ToolUpdate(p) => {
+                let _ = self.app.emit(EVENT_TOOL_UPDATE, p);
+            }
+            CoreEvent::PermissionRequest(p) => {
+                let _ = self.app.emit(EVENT_PERMISSION_REQUEST, p);
+            }
+            CoreEvent::UsageUpdate(p) => {
+                let _ = self.app.emit(EVENT_USAGE_UPDATE, p);
+            }
+            CoreEvent::TurnComplete(p) => {
+                let _ = self.app.emit(EVENT_TURN_COMPLETE, p);
+            }
+            CoreEvent::StderrLine(p) => {
+                let _ = self.app.emit(EVENT_STDERR_LINE, p);
+            }
+            CoreEvent::SessionError(p) => {
+                let _ = self.app.emit(EVENT_SESSION_ERROR, p);
+            }
+        }
+    }
+}
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -16,11 +61,40 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             let db_path = app_data_dir.join("app.db");
-            let store = storage::AppStore::open(&db_path)?;
+            let store = Arc::new(AppStore::open(&db_path)?);
+            let sink = Arc::new(TauriEventSink {
+                app: app.handle().clone(),
+            });
+            let manager = Arc::new(SessionManager::new(sink, Arc::clone(&store)));
+
             app.manage(store);
+            app.manage(manager);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::check_agy_health])
-        .run(tauri::generate_context!())
-        .expect("error while running Gemini Code");
+        .invoke_handler(tauri::generate_handler![
+            commands::check_agy_health,
+            commands::get_ui_preference,
+            commands::set_ui_preference,
+            commands::list_workspaces,
+            commands::add_workspace,
+            commands::remove_workspace,
+            commands::list_sessions,
+            commands::start_session,
+            commands::close_session,
+            commands::send_prompt,
+            commands::cancel_turn,
+            commands::respond_permission,
+            commands::update_session_options,
+            commands::list_models
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Gemini Code");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(manager) = app_handle.try_state::<Arc<SessionManager>>() {
+                tauri::async_runtime::block_on(manager.shutdown_all());
+            }
+        }
+    });
 }

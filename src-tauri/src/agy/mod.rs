@@ -1,8 +1,12 @@
+pub mod protocol;
+pub mod session_manager;
+
 use std::path::PathBuf;
 use tokio::process::Command;
 
-use crate::core::AgyHealthStatus;
-use crate::error::ErrorCode;
+use crate::agy::protocol::{parse_conversations_list, parse_models_tsv};
+use crate::core::{AgyHealthStatus, ModelOption};
+use crate::error::{AppError, ErrorCode};
 
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -63,7 +67,10 @@ pub fn resolve_binary_path(override_path: Option<&str>) -> Option<PathBuf> {
 
     #[cfg(windows)]
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        let fallback = PathBuf::from(local_app_data).join("agy").join("bin").join("agy.exe");
+        let fallback = PathBuf::from(local_app_data)
+            .join("agy")
+            .join("bin")
+            .join("agy.exe");
         if fallback.is_file() {
             return Some(fallback);
         }
@@ -80,7 +87,7 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
             version: None,
             acp_supported: false,
             authenticated: false,
-            error_code: Some("AGY_NOT_FOUND".to_string()),
+            error_code: Some(ErrorCode::AgyNotFound),
             error_message: Some(
                 "Antigravity CLI (agy) was not found on PATH or at the configured path."
                     .to_string(),
@@ -96,13 +103,14 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
             return AgyHealthStatus {
                 found: true,
                 binary_path: Some(binary.display().to_string()),
                 version: None,
                 acp_supported: false,
-                authenticated: false,
-                error_code: Some("AGY_PROCESS_CRASHED".to_string()),
+                authenticated: code != ErrorCode::AgyNotAuthenticated,
+                error_code: Some(code),
                 error_message: Some(if stderr.is_empty() {
                     "agy --version exited with a non-zero status".to_string()
                 } else {
@@ -117,7 +125,7 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
                 version: None,
                 acp_supported: false,
                 authenticated: false,
-                error_code: Some("AGY_PROCESS_CRASHED".to_string()),
+                error_code: Some(ErrorCode::AgyProcessCrashed),
                 error_message: Some(err.to_string()),
             };
         }
@@ -139,7 +147,7 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
         error_code: if acp_supported {
             None
         } else {
-            Some("AGY_VERSION_UNSUPPORTED".to_string())
+            Some(ErrorCode::AgyVersionUnsupported)
         },
         error_message: if acp_supported {
             None
@@ -147,6 +155,57 @@ pub async fn check_health(override_path: Option<&str>) -> AgyHealthStatus {
             Some("Installed agy binary does not support `agy acp`.".to_string())
         },
     }
+}
+
+pub async fn list_models(override_path: Option<&str>) -> Result<Vec<ModelOption>, AppError> {
+    let binary = resolve_binary_path(override_path).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::AgyNotFound,
+            "Antigravity CLI (agy) was not found on PATH or at the configured path.",
+        )
+    })?;
+
+    let output = hidden_command(&binary).arg("models").output().await?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
+        return Err(AppError::with_details(
+            code,
+            "Failed to query available models from agy",
+            stderr,
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_models_tsv(&stdout))
+}
+
+pub async fn list_conversations(
+    override_path: Option<&str>,
+) -> Result<Vec<(String, String)>, AppError> {
+    let binary = resolve_binary_path(override_path).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::AgyNotFound,
+            "Antigravity CLI (agy) was not found on PATH or at the configured path.",
+        )
+    })?;
+
+    let output = hidden_command(&binary)
+        .args(["conversations", "list", "--limit", "0", "--sort", "age"])
+        .output()
+        .await?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let code = classify_stderr(&stderr).unwrap_or(ErrorCode::AgyProcessCrashed);
+        return Err(AppError::with_details(
+            code,
+            "Failed to list saved conversations from agy",
+            stderr,
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_conversations_list(&stdout))
 }
 
 #[cfg(test)]
