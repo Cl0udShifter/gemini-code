@@ -9,7 +9,7 @@ use crate::agy::session_manager::{
 };
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
-    EffortLevel, ExecutionMode, McpServerInfo, ModelOption, ModelUsageOverview,
+    EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
     PermissionDecision, PluginInfo, SessionContextStatus, SessionState, SessionSummary,
     TokenUsage, Workspace,
 };
@@ -388,6 +388,14 @@ pub async fn get_session_context(
     session_id: String,
 ) -> Result<SessionContextStatus, AppError> {
     manager.get_session_context(&session_id).await
+}
+
+#[tauri::command]
+pub async fn get_session_history(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<Vec<HistoryItem>, AppError> {
+    manager.get_session_history(&session_id).await
 }
 
 #[tauri::command]

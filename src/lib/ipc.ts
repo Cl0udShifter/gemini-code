@@ -40,6 +40,7 @@ export const AGY_EVENTS = {
   STDERR_LINE: "agy://stderr-line",
   SESSION_ERROR: "agy://session-error",
   CONTEXT_UPDATE: "agy://context-update",
+  SESSION_HISTORY: "agy://session-history",
 } as const;
 
 export const PREF_KEYS = {
@@ -304,6 +305,18 @@ export interface StderrLineEvent {
 export interface SessionErrorEvent {
   sessionId: string;
   error: ErrorPayload;
+}
+
+export type HistoryItem =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "thinking"; text: string }
+  | { kind: "tool"; tool: ToolCallState };
+
+export interface SessionHistoryEvent {
+  sessionId: string;
+  conversationId: string;
+  items: HistoryItem[];
 }
 
 export async function checkAgyHealth(
@@ -662,6 +675,15 @@ export async function getSessionContext(
   return invoke<SessionContextStatus>("get_session_context", { sessionId });
 }
 
+export async function getSessionHistory(
+  sessionId: string
+): Promise<HistoryItem[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<HistoryItem[]>("get_session_history", { sessionId });
+}
+
 export async function compactSession(input: {
   sessionId: string;
   instructions?: string;
@@ -746,6 +768,14 @@ export async function subscribeCoreEvents(
     const fn = handlers.onContextUpdate;
     unlisteners.push(
       await listen<SessionContextStatus>(AGY_EVENTS.CONTEXT_UPDATE, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onSessionHistory) {
+    const fn = handlers.onSessionHistory;
+    unlisteners.push(
+      await listen<SessionHistoryEvent>(AGY_EVENTS.SESSION_HISTORY, (e) =>
         fn(e.payload)
       )
     );

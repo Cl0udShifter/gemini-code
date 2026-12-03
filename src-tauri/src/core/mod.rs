@@ -12,6 +12,7 @@ pub const EVENT_TURN_COMPLETE: &str = "agy://turn-complete";
 pub const EVENT_STDERR_LINE: &str = "agy://stderr-line";
 pub const EVENT_SESSION_ERROR: &str = "agy://session-error";
 pub const EVENT_CONTEXT_UPDATE: &str = "agy://context-update";
+pub const EVENT_SESSION_HISTORY: &str = "agy://session-history";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -456,6 +457,23 @@ pub struct SessionErrorEvent {
     pub error: ErrorPayload,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HistoryItem {
+    User { text: String },
+    Assistant { text: String },
+    Thinking { text: String },
+    Tool { tool: ToolCallState },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionHistoryEvent {
+    pub session_id: String,
+    pub conversation_id: String,
+    pub items: Vec<HistoryItem>,
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     SessionState(SessionState),
@@ -467,6 +485,7 @@ pub enum CoreEvent {
     StderrLine(StderrLineEvent),
     SessionError(SessionErrorEvent),
     ContextUpdate(SessionContextStatus),
+    SessionHistory(SessionHistoryEvent),
 }
 
 pub fn now_unix_ms() -> i64 {

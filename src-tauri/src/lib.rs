@@ -11,8 +11,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
     CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR,
-    EVENT_SESSION_STATE, EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE,
-    EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
+    EVENT_SESSION_HISTORY, EVENT_SESSION_STATE, EVENT_STDERR_LINE, EVENT_TEXT_DELTA,
+    EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
@@ -49,6 +49,9 @@ impl EventSink for TauriEventSink {
             }
             CoreEvent::ContextUpdate(p) => {
                 let _ = self.app.emit(EVENT_CONTEXT_UPDATE, p);
+            }
+            CoreEvent::SessionHistory(p) => {
+                let _ = self.app.emit(EVENT_SESSION_HISTORY, p);
             }
         }
     }
@@ -101,6 +104,7 @@ pub fn run() {
             commands::update_cli_settings,
             commands::get_model_usage_overview,
             commands::get_session_context,
+            commands::get_session_history,
             commands::compact_session
         ])
         .build(tauri::generate_context!())

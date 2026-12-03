@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use crate::core::{
     AccountQuotaSnapshot, AgentOption, CoreEvent, EffortLevel, ExecutionMode, FileDiff,
-    McpServerInfo, ModelOption, PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket,
-    QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus, ToolUpdateEvent,
-    UsageUpdateEvent,
+    HistoryItem, McpServerInfo, ModelOption, PermissionDecision, PermissionRequest, PluginInfo,
+    QuotaBucket, QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus,
+    ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -244,50 +246,11 @@ pub fn translate_session_update(
                 is_thinking: kind == "agent_thought_chunk",
             }))
         }
-        "tool_call" | "tool_call_update" => {
-            let call_id = update
-                .get("toolCallId")
-                .or_else(|| update.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_string();
-            let name = update
-                .get("title")
-                .or_else(|| update.get("name"))
-                .or_else(|| update.get("kind"))
-                .and_then(Value::as_str)
-                .unwrap_or("tool")
-                .to_string();
-            let status = parse_tool_status(update.get("status").and_then(Value::as_str));
-            let parameters = update
-                .get("rawInput")
-                .or_else(|| update.get("parameters"))
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let output = extract_tool_output(update);
-            let diff = extract_file_diff(update);
-            let error = update
-                .get("error")
-                .and_then(|e| e.get("message").or(Some(e)))
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let duration_ms = update.get("durationMs").and_then(Value::as_u64);
-
-            Some(CoreEvent::ToolUpdate(ToolUpdateEvent {
-                session_id: session_id.to_string(),
-                turn_id: turn_id.to_string(),
-                tool: ToolCallState {
-                    call_id,
-                    name,
-                    status,
-                    parameters,
-                    output,
-                    diff,
-                    error,
-                    duration_ms,
-                },
-            }))
-        }
+        "tool_call" | "tool_call_update" => Some(CoreEvent::ToolUpdate(ToolUpdateEvent {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+            tool: parse_tool_call_state(update),
+        })),
         "usage_update" => {
             let usage = extract_token_usage(update)?;
             Some(CoreEvent::UsageUpdate(UsageUpdateEvent {
@@ -296,6 +259,196 @@ pub fn translate_session_update(
             }))
         }
         _ => None,
+    }
+}
+
+/// Buffers and coalesces ACP `session/update` notifications into structured transcript items.
+#[derive(Debug, Default)]
+pub struct ReplayAccumulator {
+    items: Vec<HistoryItem>,
+    tool_indices: HashMap<String, usize>,
+}
+
+impl ReplayAccumulator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push_user_message(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.items.push(HistoryItem::User { text });
+    }
+
+    pub fn ingest_replay_update(&mut self, params: &Value) {
+        self.ingest_update_inner(params, true);
+    }
+
+    pub fn ingest_live_update(&mut self, params: &Value) {
+        self.ingest_update_inner(params, false);
+    }
+
+    fn ingest_update_inner(&mut self, params: &Value, include_user_chunks: bool) {
+        let update = params.get("update").unwrap_or(params);
+        let Some(kind) = update
+            .get("sessionUpdate")
+            .or_else(|| update.get("type"))
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+
+        match kind {
+            "user_message_chunk" if include_user_chunks => {
+                if let Some(delta) = extract_chunk_text(update) {
+                    if delta.is_empty() {
+                        return;
+                    }
+                    if let Some(HistoryItem::User { text }) = self.items.last_mut() {
+                        text.push_str(&delta);
+                    } else {
+                        self.items.push(HistoryItem::User { text: delta });
+                    }
+                }
+            }
+            "agent_message_chunk" => {
+                if let Some(delta) = extract_chunk_text(update) {
+                    if delta.is_empty() {
+                        return;
+                    }
+                    if let Some(HistoryItem::Assistant { text }) = self.items.last_mut() {
+                        text.push_str(&delta);
+                    } else {
+                        self.items.push(HistoryItem::Assistant { text: delta });
+                    }
+                }
+            }
+            "agent_thought_chunk" => {
+                if let Some(delta) = extract_chunk_text(update) {
+                    if delta.is_empty() {
+                        return;
+                    }
+                    if let Some(HistoryItem::Thinking { text }) = self.items.last_mut() {
+                        text.push_str(&delta);
+                    } else {
+                        self.items.push(HistoryItem::Thinking { text: delta });
+                    }
+                }
+            }
+            "tool_call" | "tool_call_update" => {
+                let incoming = parse_tool_call_state(update);
+                let has_explicit_status = update.get("status").and_then(Value::as_str).is_some();
+                let has_explicit_name = update
+                    .get("title")
+                    .or_else(|| update.get("name"))
+                    .or_else(|| update.get("kind"))
+                    .and_then(Value::as_str)
+                    .is_some();
+                let has_non_empty_params = incoming
+                    .parameters
+                    .as_object()
+                    .map(|o| !o.is_empty())
+                    .unwrap_or(!incoming.parameters.is_null());
+
+                if let Some(&idx) = self.tool_indices.get(&incoming.call_id) {
+                    if let Some(HistoryItem::Tool { tool }) = self.items.get_mut(idx) {
+                        if has_explicit_status {
+                            tool.status = incoming.status;
+                        }
+                        if has_explicit_name && (tool.name == "tool" || incoming.name != "tool") {
+                            tool.name = incoming.name;
+                        }
+                        if has_non_empty_params {
+                            tool.parameters = incoming.parameters;
+                        }
+                        if incoming.output.is_some() {
+                            tool.output = incoming.output;
+                        }
+                        if incoming.diff.is_some() {
+                            tool.diff = incoming.diff;
+                        }
+                        if incoming.error.is_some() {
+                            tool.error = incoming.error;
+                        }
+                        if incoming.duration_ms.is_some() {
+                            tool.duration_ms = incoming.duration_ms;
+                        }
+                        return;
+                    }
+                }
+
+                let idx = self.items.len();
+                self.tool_indices.insert(incoming.call_id.clone(), idx);
+                self.items.push(HistoryItem::Tool { tool: incoming });
+            }
+            _ => {}
+        }
+    }
+
+    /// Normalizes historical tool calls after `session/load` completes so completed turns
+    /// without a trailing `tool_call_update` are not left stuck in `running` or `pending`.
+    pub fn finalize_replay(&mut self) {
+        for item in &mut self.items {
+            if let HistoryItem::Tool { tool } = item {
+                if matches!(
+                    tool.status,
+                    ToolCallStatus::Pending | ToolCallStatus::Running
+                ) {
+                    tool.status = if tool.error.is_some() {
+                        ToolCallStatus::Error
+                    } else {
+                        ToolCallStatus::Done
+                    };
+                }
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> Vec<HistoryItem> {
+        self.items.clone()
+    }
+}
+
+fn parse_tool_call_state(update: &Value) -> ToolCallState {
+    let call_id = update
+        .get("toolCallId")
+        .or_else(|| update.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let name = update
+        .get("title")
+        .or_else(|| update.get("name"))
+        .or_else(|| update.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_string();
+    let status = parse_tool_status(update.get("status").and_then(Value::as_str));
+    let parameters = update
+        .get("rawInput")
+        .or_else(|| update.get("parameters"))
+        .or_else(|| update.get("args"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let output = extract_tool_output(update);
+    let diff = extract_file_diff(update);
+    let error = update
+        .get("error")
+        .and_then(|e| e.get("message").or(Some(e)))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let duration_ms = update.get("durationMs").and_then(Value::as_u64);
+
+    ToolCallState {
+        call_id,
+        name,
+        status,
+        parameters,
+        output,
+        diff,
+        error,
+        duration_ms,
     }
 }
 
@@ -753,8 +906,13 @@ fn parse_tool_status(raw: Option<&str>) -> ToolCallStatus {
 }
 
 fn extract_tool_output(update: &Value) -> Option<String> {
-    if let Some(out) = update.get("rawOutput") {
+    if let Some(out) = update
+        .get("rawOutput")
+        .or_else(|| update.get("output"))
+        .or_else(|| update.get("result"))
+    {
         return match out {
+            Value::Null => None,
             Value::String(s) => Some(s.clone()),
             other => Some(other.to_string()),
         };
@@ -1065,5 +1223,135 @@ Installed plugins:
             }
         });
         assert_eq!(extract_context_snapshot(&from_usage), Some((12_800, None)));
+    }
+
+    #[test]
+    fn accumulates_and_coalesces_session_load_replay() {
+        let mut acc = ReplayAccumulator::new();
+
+        // Empty replay yields empty history
+        assert!(acc.snapshot().is_empty());
+
+        // Consecutive user chunks coalesce into one User item
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": "crie uma pasta " }
+            }
+        }));
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": "chamada teste" }
+            }
+        }));
+
+        // Consecutive thinking chunks coalesce into one Thinking item
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "agent_thought_chunk",
+                "content": { "type": "text", "text": "Planning " }
+            }
+        }));
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "agent_thought_chunk",
+                "content": { "type": "text", "text": "command." }
+            }
+        }));
+
+        // Replayed tool_call using `args` field, merged with subsequent tool_call_update
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "toolu_1",
+                "name": "run_command",
+                "args": { "CommandLine": "mkdir teste" }
+            }
+        }));
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "toolu_1",
+                "status": "completed",
+                "output": "Created C:\\Users\\Daniel\\Desktop\\teste"
+            }
+        }));
+
+        // Replayed tool_call without trailing tool_call_update should finalize to Done
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "toolu_2",
+                "name": "read_file",
+                "args": { "Path": "README.md" }
+            }
+        }));
+
+        // Consecutive assistant chunks coalesce
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Criei a pasta " }
+            }
+        }));
+        acc.ingest_replay_update(&json!({
+            "sessionId": "conv-1",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "teste." }
+            }
+        }));
+
+        acc.finalize_replay();
+        let items = acc.snapshot();
+        assert_eq!(items.len(), 5);
+        assert_eq!(
+            items[0],
+            HistoryItem::User {
+                text: "crie uma pasta chamada teste".to_string()
+            }
+        );
+        assert_eq!(
+            items[1],
+            HistoryItem::Thinking {
+                text: "Planning command.".to_string()
+            }
+        );
+        match &items[2] {
+            HistoryItem::Tool { tool } => {
+                assert_eq!(tool.call_id, "toolu_1");
+                assert_eq!(tool.name, "run_command");
+                assert_eq!(tool.status, ToolCallStatus::Done);
+                assert_eq!(tool.parameters["CommandLine"], "mkdir teste");
+                assert_eq!(
+                    tool.output.as_deref(),
+                    Some("Created C:\\Users\\Daniel\\Desktop\\teste")
+                );
+            }
+            other => panic!("expected merged Tool item, got {other:?}"),
+        }
+        match &items[3] {
+            HistoryItem::Tool { tool } => {
+                assert_eq!(tool.call_id, "toolu_2");
+                assert_eq!(tool.status, ToolCallStatus::Done);
+                assert_eq!(tool.parameters["Path"], "README.md");
+            }
+            other => panic!("expected finalized Tool item, got {other:?}"),
+        }
+        assert_eq!(
+            items[4],
+            HistoryItem::Assistant {
+                text: "Criei a pasta teste.".to_string()
+            }
+        );
     }
 }

@@ -201,6 +201,18 @@ export interface SessionContextStatus {
   estimatedLimit: boolean; // true when maxTokens came from model-family fallback (Gemini 1M, Claude/GPT 200k)
   compactionCount: number;
 }
+
+export type HistoryItem =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "thinking"; text: string }
+  | { kind: "tool"; tool: ToolCallState };
+
+export interface SessionHistoryEvent {
+  sessionId: string;
+  conversationId: string;
+  items: HistoryItem[];
+}
 ```
 
 ### 3.4 In-App Updater
@@ -289,6 +301,7 @@ export interface ErrorPayload {
 | `update_cli_settings` | `{ patch: Record<string, unknown> }` | `CliSettingsDocument` | Partial-merge keys into `~/.gemini/antigravity-cli/settings.json` atomically, preserving unknown keys |
 | `get_model_usage_overview` | `{ forceRefresh?: boolean }` | `ModelUsageOverview` | Return official `agy usage --json` quotas (5-min SQLite cache + stale fallback) combined with local 5h/weekly token ledger by model family |
 | `get_session_context` | `{ sessionId: string }` | `SessionContextStatus` | Return live context window usage, alert level (75%/90%), and compaction counter for an active session |
+| `get_session_history` | `{ sessionId: string }` | `HistoryItem[]` | Return structured session transcript buffered from `agy acp` `session/load` replay plus turns sent in the active session (empty array if `agy` has no replayable turns) |
 | `compact_session` | `{ sessionId: string, instructions?: string }` | `void` | Explicitly trigger `/compact [instructions]` on the active ACP session (human-in-the-loop) |
 
 ## 6. Tauri Events (Core -> UI)
@@ -304,6 +317,7 @@ export interface ErrorPayload {
 | `agy://stderr-line` | `{ sessionId: string \| null, line: string, timestamp: number }` | Diagnostic line received from `agy` `stderr` |
 | `agy://session-error` | `{ sessionId: string, error: ErrorPayload }` | Process crash, auth expiration, or protocol failure |
 | `agy://context-update` | `SessionContextStatus` | Active session context fill ratio, model window, or compaction count updates |
+| `agy://session-history` | `SessionHistoryEvent` | Emitted when `start_session` finishes loading or resuming a session with its coalesced `HistoryItem[]` transcript |
 
 ## 7. Local SQLite Schema
 

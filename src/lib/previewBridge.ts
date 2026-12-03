@@ -11,6 +11,7 @@ import type {
   PluginInfo,
   SessionContextStatus,
   SessionErrorEvent,
+  SessionHistoryEvent,
   SessionState,
   SessionSummary,
   StderrLineEvent,
@@ -34,6 +35,7 @@ export interface CoreEventHandlers {
   onStderrLine?: (payload: StderrLineEvent) => void;
   onSessionError?: (payload: SessionErrorEvent) => void;
   onContextUpdate?: (payload: SessionContextStatus) => void;
+  onSessionHistory?: (payload: SessionHistoryEvent) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();
