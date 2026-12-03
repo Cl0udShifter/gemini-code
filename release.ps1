@@ -116,6 +116,9 @@ try {
             }
             $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content -Raw $KeyPath).Trim()
         }
+        if ($null -eq $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+        }
     }
 
     $bumped = $targetVersion -ne $currentVersion

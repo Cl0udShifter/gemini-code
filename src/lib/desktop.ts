@@ -1,6 +1,7 @@
+import pkg from "../../package.json";
 import type { UpdateStatus } from "./ipc";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION: string = pkg.version;
 
 export function isTauriRuntime(): boolean {
   return (
