@@ -25,7 +25,6 @@ interface SettingsPanelProps {
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
   onUpdateNotificationPrefs: (next: NotificationPreferences) => Promise<void>;
-  onSendTestNotification: () => Promise<void>;
 }
 
 const SHORTCUTS = [
@@ -56,7 +55,6 @@ export function SettingsPanel({
   onCheckUpdate,
   onInstallUpdate,
   onUpdateNotificationPrefs,
-  onSendTestNotification,
 }: SettingsPanelProps) {
   const [pathValue, setPathValue] = useState(binaryOverride);
 
@@ -253,7 +251,6 @@ export function SettingsPanel({
           preferences={notificationPrefs}
           saving={savingNotificationPrefs}
           onUpdate={onUpdateNotificationPrefs}
-          onSendTest={onSendTestNotification}
         />
 
         {/* Section 4: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}

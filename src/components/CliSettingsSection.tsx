@@ -101,7 +101,7 @@ export function CliSettingsSection({ models }: CliSettingsSectionProps) {
 
       const updated = await updateCliSettings(patch);
       hydrate(updated);
-      setSavedNotice("Preferencias gravadas atomicamente (chaves desconhecidas preservadas).");
+      setSavedNotice("Preferencias gravadas atomicamente.");
     } catch (err) {
       setError(normalizeUnknownError(err));
     } finally {

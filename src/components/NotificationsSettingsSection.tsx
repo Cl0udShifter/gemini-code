@@ -6,7 +6,6 @@ interface NotificationsSettingsSectionProps {
   preferences: NotificationPreferences | null;
   saving: boolean;
   onUpdate: (next: NotificationPreferences) => Promise<void>;
-  onSendTest: () => Promise<void>;
 }
 
 function ToggleChip({
@@ -45,10 +44,7 @@ export function NotificationsSettingsSection({
   preferences,
   saving,
   onUpdate,
-  onSendTest,
 }: NotificationsSettingsSectionProps) {
-  const [testing, setTesting] = useState(false);
-  const [testSent, setTestSent] = useState(false);
   const [localError, setLocalError] = useState<ErrorPayload | null>(null);
 
   const prefs: NotificationPreferences = preferences ?? {
@@ -67,21 +63,6 @@ export function NotificationsSettingsSection({
     }
   };
 
-  const handleTest = async () => {
-    setLocalError(null);
-    setTesting(true);
-    setTestSent(false);
-    try {
-      await onSendTest();
-      setTestSent(true);
-      setTimeout(() => setTestSent(false), 2600);
-    } catch (err) {
-      setLocalError(normalizeUnknownError(err));
-    } finally {
-      setTesting(false);
-    }
-  };
-
   const subDisabled = !prefs.enabled || saving;
 
   return (
@@ -92,27 +73,10 @@ export function NotificationsSettingsSection({
         border: "1px solid var(--border-default)",
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-[13.5px] font-semibold">Notificacoes (Windows)</h2>
-          <div className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
-            Alertas do sistema quando a janela estiver em segundo plano
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {testSent ? (
-            <span className="text-[11.5px]" style={{ color: "var(--status-success)" }}>
-              Toast enviado
-            </span>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void handleTest()}
-            disabled={testing}
-            className="tui-btn tui-btn-secondary !h-[26px] !text-[12px]"
-          >
-            {testing ? "Enviando..." : "Testar notificacao"}
-          </button>
+      <div>
+        <h2 className="m-0 text-[13.5px] font-semibold">Notificacoes</h2>
+        <div className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
+          Alertas do sistema quando a janela estiver em segundo plano
         </div>
       </div>
 

@@ -586,7 +586,9 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       await new Promise((r) => setTimeout(r, 80));
     });
 
-    expect(container.textContent).toContain("Notificacoes (Windows)");
+    expect(container.textContent).toContain("Notificacoes");
+    expect(container.textContent).not.toContain("Notificacoes (Windows)");
+    expect(container.textContent).not.toContain("Testar notificacao");
     expect(container.textContent).toContain("Aguardando aprovacao");
     expect(container.textContent).toContain("Tarefa concluida");
     expect(container.textContent).not.toContain("TEMPO MINIMO DO TURNO");
@@ -601,17 +603,6 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(taskSwitch?.getAttribute("aria-checked")).toBe("false");
-
-    const testBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Testar notificacao")
-    ) as HTMLButtonElement | undefined;
-    expect(testBtn).toBeTruthy();
-
-    await act(async () => {
-      testBtn?.click();
-      await new Promise((r) => setTimeout(r, 40));
-    });
-    expect(container.textContent).toContain("Toast enviado");
 
     const masterSwitch = container.querySelector(
       'button[role="switch"][aria-label="Ativar notificacoes"]'

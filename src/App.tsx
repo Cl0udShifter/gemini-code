@@ -233,7 +233,6 @@ export function App() {
               onCheckUpdate={() => void ctrl.handleCheckUpdate()}
               onInstallUpdate={() => void ctrl.handleInstallUpdate()}
               onUpdateNotificationPrefs={ctrl.handleUpdateNotificationPrefs}
-              onSendTestNotification={ctrl.handleSendTestNotification}
             />
           ) : ctrl.activeView === "usage" ? (
             <ModelUsageView
