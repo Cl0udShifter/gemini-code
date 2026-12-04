@@ -13,7 +13,7 @@ use crate::core::{
     MultiPaneLayout, NotificationPreferences, PermissionDecision, PluginInfo,
     SessionContextStatus, SessionState, SessionSummary, TokenUsage, Workspace,
 };
-use crate::error::AppError;
+use crate::error::{AppError, ErrorCode};
 use crate::notifications;
 use crate::storage::AppStore;
 
@@ -455,4 +455,61 @@ pub fn save_pane_layout(
     layout: MultiPaneLayout,
 ) -> Result<MultiPaneLayout, AppError> {
     store.save_pane_layout(&layout)
+}
+
+const MAX_READ_TEXT_FILE_BYTES: usize = 512 * 1024;
+
+pub(crate) fn read_text_file_bounded(raw_path: &str) -> Result<String, AppError> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "File path cannot be empty",
+        ));
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_file() {
+        return Err(AppError::with_details(
+            ErrorCode::InvalidInput,
+            "File does not exist or is not a regular file",
+            trimmed,
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|err| {
+        AppError::with_details(
+            ErrorCode::StorageError,
+            "Failed to read file",
+            err.to_string(),
+        )
+    })?;
+    if bytes.len() > MAX_READ_TEXT_FILE_BYTES {
+        let mut out = String::from_utf8_lossy(&bytes[..MAX_READ_TEXT_FILE_BYTES]).into_owned();
+        out.push_str("\n\n// [truncated: file exceeds 512 KB]");
+        Ok(out)
+    } else {
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, AppError> {
+    read_text_file_bounded(&path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_text_file_and_rejects_missing_path() {
+        let missing = read_text_file_bounded("C:\\nonexistent\\file-404.txt").unwrap_err();
+        assert_eq!(missing.to_payload().code, ErrorCode::InvalidInput);
+
+        let temp_file =
+            std::env::temp_dir().join(format!("gemini-code-read-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&temp_file, "line 1\nline 2\n").unwrap();
+        let content = read_text_file_bounded(temp_file.to_str().unwrap()).unwrap();
+        assert_eq!(content, "line 1\nline 2\n");
+        let _ = std::fs::remove_file(&temp_file);
+    }
 }

@@ -344,6 +344,7 @@ export interface ErrorPayload {
 | `list_active_sessions` | `void` | `SessionState[]` | Return all live ACP sessions currently running across workspaces/panes |
 | `get_pane_layout` | `void` | `MultiPaneLayout` | Read persisted multi-pane grid layout (`ui_pane_layout`) from SQLite with validated `1x1` default |
 | `save_pane_layout` | `{ layout: MultiPaneLayout }` | `MultiPaneLayout` | Validate pane IDs/capacity, normalize split divider ratios (min 15%, sum 1.0), and persist multi-pane layout in SQLite |
+| `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
 
 ## 6. Tauri Events (Core -> UI)
 

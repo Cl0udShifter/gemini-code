@@ -4,6 +4,7 @@ import {
   EXECUTION_MODES,
   type EffortLevel,
   type ExecutionMode,
+  type LayoutPreset,
   type ModelOption,
   type SessionSummary,
   type Workspace,
@@ -27,12 +28,16 @@ interface CommandPaletteProps {
   activeSessionSummary: SessionSummary | null;
   models: ModelOption[];
   notificationsEnabled: boolean;
+  paneCount: number;
   onClose: () => void;
   onNewSession: () => void;
   onSelectSession: (summary: SessionSummary) => void;
   onPinActiveSession: () => void;
   onOpenContext: () => void;
   onCompactSession: () => void;
+  onSetLayoutPreset: (preset: LayoutPreset) => void;
+  onSplitPane: () => void;
+  onClosePane: () => void;
   onToggleNotifications: () => void;
   onSendTestNotification: () => void;
   onSelectWorkspace: (workspace: Workspace) => void;
@@ -51,12 +56,16 @@ export function CommandPalette({
   activeSessionSummary,
   models,
   notificationsEnabled,
+  paneCount,
   onClose,
   onNewSession,
   onSelectSession,
   onPinActiveSession,
   onOpenContext,
   onCompactSession,
+  onSetLayoutPreset,
+  onSplitPane,
+  onClosePane,
   onToggleNotifications,
   onSendTestNotification,
   onSelectWorkspace,
@@ -106,6 +115,48 @@ export function CommandPalette({
             },
           ]
         : []),
+      {
+        id: "action-split-pane",
+        group: "Layout",
+        label: "Dividir painel (abrir novo painel ao lado)",
+        shortcut: "Ctrl+\\",
+        run: onSplitPane,
+      },
+      ...(paneCount > 1
+        ? [
+            {
+              id: "action-close-pane",
+              group: "Layout",
+              label: "Fechar painel ativo",
+              shortcut: "Ctrl+Shift+W",
+              run: onClosePane,
+            },
+          ]
+        : []),
+      {
+        id: "layout-1x1",
+        group: "Layout",
+        label: "Layout: 1x1 (painel unico)",
+        run: () => onSetLayoutPreset("1x1"),
+      },
+      {
+        id: "layout-2x1",
+        group: "Layout",
+        label: "Layout: 2x1 (duplo lado a lado)",
+        run: () => onSetLayoutPreset("2x1"),
+      },
+      {
+        id: "layout-3x1",
+        group: "Layout",
+        label: "Layout: 3 colunas (triplo)",
+        run: () => onSetLayoutPreset("3x1"),
+      },
+      {
+        id: "layout-2x2",
+        group: "Layout",
+        label: "Layout: 2x2 (quadruplo)",
+        run: () => onSetLayoutPreset("2x2"),
+      },
       {
         id: "action-toggle-sidebar",
         group: "Acoes",
@@ -226,6 +277,7 @@ export function CommandPalette({
     activeSessionSummary,
     models,
     notificationsEnabled,
+    onClosePane,
     onCompactSession,
     onNewSession,
     onOpenContext,
@@ -237,9 +289,12 @@ export function CommandPalette({
     onSelectView,
     onSelectWorkspace,
     onSendTestNotification,
+    onSetLayoutPreset,
+    onSplitPane,
     onToggleNotifications,
     onToggleSidebar,
     onToggleStderr,
+    paneCount,
     sessions,
     workspaces,
   ]);

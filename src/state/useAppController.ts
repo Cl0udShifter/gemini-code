@@ -9,6 +9,7 @@ import {
   EXECUTION_MODES,
   getModelUsageOverview,
   getNotificationPreferences,
+  getPaneLayout,
   getSessionContext,
   getSessionHistory,
   getUiPreference,
@@ -20,6 +21,7 @@ import {
   removeWorkspace,
   renameSession,
   respondPermission,
+  savePaneLayout,
   sendPrompt,
   sendTestNotification,
   setNotificationPreferences,
@@ -32,9 +34,13 @@ import {
   type EffortLevel,
   type ErrorPayload,
   type ExecutionMode,
+  type FileDiff,
+  type LayoutPreset,
   type ModelOption,
   type ModelUsageOverview,
+  type MultiPaneLayout,
   type NotificationPreferences,
+  type PaneContent,
   type PermissionDecision,
   type SessionContextStatus,
   type SessionState,
@@ -45,6 +51,13 @@ import {
 } from "../lib/ipc";
 import { checkForAppUpdate, installAvailableUpdate } from "../lib/desktop";
 import { normalizeUnknownError } from "../lib/errors";
+import {
+  applyLayoutPreset,
+  closePaneById,
+  createDefaultLayout,
+  splitPaneWithContent,
+  updatePaneContentById,
+} from "./paneLayout";
 import {
   appendUserEntry,
   applyPermissionRequest,
@@ -124,6 +137,13 @@ export function useAppController() {
     useState<NotificationPreferences | null>(null);
   const [savingNotificationPrefs, setSavingNotificationPrefs] = useState(false);
 
+  const [paneLayout, setPaneLayout] = useState<MultiPaneLayout>(() =>
+    createDefaultLayout(null)
+  );
+  const [paneSessions, setPaneSessions] = useState<Record<string, SessionState>>({});
+  const [paneEntries, setPaneEntries] = useState<Record<string, TranscriptEntry[]>>({});
+  const [recentDiffs, setRecentDiffs] = useState<Record<string, FileDiff>>({});
+
   const [contextStatus, setContextStatus] = useState<SessionContextStatus | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const [compacting, setCompacting] = useState(false);
@@ -162,6 +182,38 @@ export function useAppController() {
   const openSeqRef = useRef<number>(0);
   const resumingConvIdRef = useRef<string | null>(null);
   const resumedEmptyConvsRef = useRef<Set<string>>(new Set());
+  const paneLayoutRef = useRef<MultiPaneLayout>(paneLayout);
+  const paneSessionsRef = useRef<Record<string, SessionState>>(paneSessions);
+  const paneEntriesRef = useRef<Record<string, TranscriptEntry[]>>(paneEntries);
+
+  useEffect(() => {
+    paneLayoutRef.current = paneLayout;
+  }, [paneLayout]);
+
+  useEffect(() => {
+    paneSessionsRef.current = paneSessions;
+  }, [paneSessions]);
+
+  useEffect(() => {
+    paneEntriesRef.current = paneEntries;
+  }, [paneEntries]);
+
+  // Keep active pane's session & entries mirrored into multi-pane maps
+  useEffect(() => {
+    const activeId = paneLayoutRef.current.activePaneId;
+    if (session) {
+      setPaneSessions((prev) =>
+        prev[activeId] === session ? prev : { ...prev, [activeId]: session }
+      );
+    }
+  }, [session]);
+
+  useEffect(() => {
+    const activeId = paneLayoutRef.current.activePaneId;
+    setPaneEntries((prev) =>
+      prev[activeId] === entries ? prev : { ...prev, [activeId]: entries }
+    );
+  }, [entries]);
 
   useEffect(() => {
     activeSessionIdRef.current = session?.sessionId ?? null;
@@ -525,6 +577,13 @@ export function useAppController() {
             .then(setNotificationPrefs)
             .catch(() => undefined);
 
+          void getPaneLayout()
+            .then((savedLayout) => {
+              setPaneLayout(savedLayout);
+              paneLayoutRef.current = savedLayout;
+            })
+            .catch(() => undefined);
+
           if (primaryWs) {
             void openSessionForWorkspace(primaryWs.path, {
               workspaceId: primaryWs.id,
@@ -557,9 +616,43 @@ export function useAppController() {
     let cleanup: (() => void) | null = null;
     let active = true;
 
+    const findSecondaryPaneIds = (sessionId: string): string[] => {
+      const activeId = paneLayoutRef.current.activePaneId;
+      const matches: string[] = [];
+      for (const [paneId, sess] of Object.entries(paneSessionsRef.current)) {
+        if (paneId !== activeId && sess.sessionId === sessionId) {
+          matches.push(paneId);
+        }
+      }
+      return matches;
+    };
+
+    const updateSecondaryPaneEntries = (
+      sessionId: string,
+      updater: (prev: TranscriptEntry[]) => TranscriptEntry[]
+    ) => {
+      const ids = findSecondaryPaneIds(sessionId);
+      if (ids.length === 0) return;
+      setPaneEntries((prev) => {
+        const next = { ...prev };
+        for (const id of ids) {
+          next[id] = updater(prev[id] ?? []);
+        }
+        return next;
+      });
+    };
+
     void subscribeCoreEvents({
       onSessionState: (next) => {
         if (!active) return;
+        const secondaryIds = findSecondaryPaneIds(next.sessionId);
+        if (secondaryIds.length > 0) {
+          setPaneSessions((prev) => {
+            const copy = { ...prev };
+            for (const id of secondaryIds) copy[id] = next;
+            return copy;
+          });
+        }
         if (
           activeSessionIdRef.current &&
           next.sessionId !== activeSessionIdRef.current
@@ -570,6 +663,7 @@ export function useAppController() {
       },
       onTextDelta: (ev) => {
         if (!active) return;
+        updateSecondaryPaneEntries(ev.sessionId, (prev) => applyTextDelta(prev, ev));
         if (
           activeSessionIdRef.current &&
           ev.sessionId !== activeSessionIdRef.current
@@ -580,6 +674,11 @@ export function useAppController() {
       },
       onToolUpdate: (ev) => {
         if (!active) return;
+        const toolDiff = ev.tool.diff;
+        if (toolDiff) {
+          setRecentDiffs((prev) => ({ ...prev, [toolDiff.path]: toolDiff }));
+        }
+        updateSecondaryPaneEntries(ev.sessionId, (prev) => applyToolUpdate(prev, ev));
         if (
           activeSessionIdRef.current &&
           ev.sessionId !== activeSessionIdRef.current
@@ -590,6 +689,13 @@ export function useAppController() {
       },
       onPermissionRequest: (req) => {
         if (!active) return;
+        const reqDiff = req.diff;
+        if (reqDiff) {
+          setRecentDiffs((prev) => ({ ...prev, [reqDiff.path]: reqDiff }));
+        }
+        updateSecondaryPaneEntries(req.sessionId, (prev) =>
+          applyPermissionRequest(prev, req)
+        );
         if (
           activeSessionIdRef.current &&
           req.sessionId !== activeSessionIdRef.current
@@ -600,6 +706,16 @@ export function useAppController() {
       },
       onUsageUpdate: (ev) => {
         if (!active) return;
+        const secondaryIds = findSecondaryPaneIds(ev.sessionId);
+        if (secondaryIds.length > 0) {
+          setPaneSessions((prev) => {
+            const copy = { ...prev };
+            for (const id of secondaryIds) {
+              if (copy[id]) copy[id] = { ...copy[id], usage: ev.usage };
+            }
+            return copy;
+          });
+        }
         if (
           activeSessionIdRef.current &&
           ev.sessionId !== activeSessionIdRef.current
@@ -610,6 +726,7 @@ export function useAppController() {
       },
       onTurnComplete: (ev) => {
         if (!active) return;
+        updateSecondaryPaneEntries(ev.sessionId, (prev) => applyTurnComplete(prev, ev));
         if (
           activeSessionIdRef.current &&
           ev.sessionId !== activeSessionIdRef.current
@@ -1247,6 +1364,333 @@ export function useAppController() {
     await sendTestNotification();
   }, []);
 
+  const persistPaneLayout = useCallback((next: MultiPaneLayout) => {
+    setPaneLayout(next);
+    paneLayoutRef.current = next;
+    void savePaneLayout(next).catch(() => undefined);
+  }, []);
+
+  const startChatInSecondaryPane = useCallback(
+    async (
+      paneId: string,
+      workspacePath: string,
+      conversationId?: string | null
+    ) => {
+      try {
+        const started = await startSession({
+          workspacePath,
+          conversationId: conversationId ?? undefined,
+          model: preferredModelRef.current ?? undefined,
+          effort: preferredEffortRef.current ?? undefined,
+          mode: preferredModeRef.current ?? undefined,
+        });
+        sessionCacheRef.current.set(started.conversationId, started);
+        setPaneSessions((prev) => ({ ...prev, [paneId]: started }));
+        if (conversationId) {
+          try {
+            const hist = await getSessionHistory(started.sessionId);
+            if (hist.length > 0) {
+              const hydrated = hydrateHistoryItems(hist);
+              transcriptCacheRef.current.set(started.conversationId, hydrated);
+              setPaneEntries((prev) => ({ ...prev, [paneId]: hydrated }));
+            }
+          } catch {
+            // Non-fatal
+          }
+        } else {
+          setPaneEntries((prev) => ({ ...prev, [paneId]: [] }));
+        }
+        const updatedLayout = updatePaneContentById(paneLayoutRef.current, paneId, {
+          kind: "chat",
+          workspacePath,
+          conversationId: started.conversationId,
+        });
+        persistPaneLayout(updatedLayout);
+      } catch (err) {
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [persistPaneLayout]
+  );
+
+  const handleFocusPane = useCallback(
+    (targetPaneId: string) => {
+      const curr = paneLayoutRef.current;
+      if (curr.activePaneId === targetPaneId) return;
+      const targetPane = curr.panes.find((p) => p.id === targetPaneId);
+      if (!targetPane) return;
+
+      // Snapshot current active pane before switching focus
+      const prevId = curr.activePaneId;
+      if (session) {
+        setPaneSessions((prev) => ({ ...prev, [prevId]: session }));
+      }
+      setPaneEntries((prev) => ({ ...prev, [prevId]: entriesRef.current }));
+
+      const nextLayout: MultiPaneLayout = { ...curr, activePaneId: targetPaneId };
+      persistPaneLayout(nextLayout);
+
+      if (targetPane.content.kind === "chat") {
+        const existingSess = paneSessionsRef.current[targetPaneId];
+        if (existingSess) {
+          setSession(existingSess);
+          activeSessionIdRef.current = existingSess.sessionId;
+          activeConversationIdRef.current = existingSess.conversationId;
+          setEntries(paneEntriesRef.current[targetPaneId] ?? []);
+          setLoadingHistory(false);
+          setResumedWithoutHistory(false);
+        } else {
+          const targetWs = targetPane.content.workspacePath ?? activeWorkspace?.path;
+          if (targetWs) {
+            void openSessionForWorkspace(targetWs, {
+              conversationId: targetPane.content.conversationId ?? undefined,
+            });
+          }
+        }
+      }
+    },
+    [activeWorkspace?.path, openSessionForWorkspace, persistPaneLayout, session]
+  );
+
+  const handleFocusPaneByIndex = useCallback(
+    (index: number) => {
+      const target = paneLayoutRef.current.panes[index];
+      if (target) {
+        setActiveView("session");
+        handleFocusPane(target.id);
+      }
+    },
+    [handleFocusPane]
+  );
+
+  const handleSetLayoutPreset = useCallback(
+    (preset: LayoutPreset) => {
+      setActiveView("session");
+      const curr = paneLayoutRef.current;
+      const wsPath = activeWorkspace?.path ?? null;
+      const prevIds = new Set(curr.panes.map((p) => p.id));
+      const next = applyLayoutPreset(curr, preset, wsPath);
+      persistPaneLayout(next);
+
+      if (wsPath) {
+        for (const pane of next.panes) {
+          if (
+            !prevIds.has(pane.id) &&
+            pane.content.kind === "chat" &&
+            !paneSessionsRef.current[pane.id]
+          ) {
+            void startChatInSecondaryPane(pane.id, wsPath, null);
+          }
+        }
+      }
+    },
+    [activeWorkspace?.path, persistPaneLayout, startChatInSecondaryPane]
+  );
+
+  const handleSplitPane = useCallback(
+    (content?: PaneContent) => {
+      setActiveView("session");
+      const wsPath = activeWorkspace?.path ?? null;
+      const nextContent: PaneContent = content ?? {
+        kind: "chat",
+        workspacePath: wsPath,
+        conversationId: null,
+      };
+      const { layout: nextLayout, targetPaneId } = splitPaneWithContent(
+        paneLayoutRef.current,
+        nextContent
+      );
+      persistPaneLayout(nextLayout);
+      if (nextContent.kind === "chat") {
+        const targetWs = nextContent.workspacePath ?? wsPath;
+        if (targetWs) {
+          void openSessionForWorkspace(targetWs, {
+            conversationId: nextContent.conversationId ?? undefined,
+          });
+        }
+      }
+      return targetPaneId;
+    },
+    [activeWorkspace?.path, openSessionForWorkspace, persistPaneLayout]
+  );
+
+  const handleClosePane = useCallback(
+    (paneId?: string) => {
+      const curr = paneLayoutRef.current;
+      const targetId = paneId ?? curr.activePaneId;
+      if (curr.panes.length <= 1) return;
+      const next = closePaneById(curr, targetId);
+      persistPaneLayout(next);
+      if (next.activePaneId !== curr.activePaneId) {
+        const nextActive = paneSessionsRef.current[next.activePaneId];
+        if (nextActive) {
+          setSession(nextActive);
+          activeSessionIdRef.current = nextActive.sessionId;
+          activeConversationIdRef.current = nextActive.conversationId;
+          setEntries(paneEntriesRef.current[next.activePaneId] ?? []);
+        }
+      }
+    },
+    [persistPaneLayout]
+  );
+
+  const handleChangePaneContent = useCallback(
+    (paneId: string, content: PaneContent) => {
+      const next = updatePaneContentById(paneLayoutRef.current, paneId, content);
+      persistPaneLayout(next);
+      if (content.kind === "chat" && !paneSessionsRef.current[paneId]) {
+        const wsPath = content.workspacePath ?? activeWorkspace?.path;
+        if (wsPath) {
+          if (paneId === paneLayoutRef.current.activePaneId) {
+            void openSessionForWorkspace(wsPath, {
+              conversationId: content.conversationId ?? undefined,
+            });
+          } else {
+            void startChatInSecondaryPane(paneId, wsPath, content.conversationId);
+          }
+        }
+      }
+    },
+    [
+      activeWorkspace?.path,
+      openSessionForWorkspace,
+      persistPaneLayout,
+      startChatInSecondaryPane,
+    ]
+  );
+
+  const handleResizePaneSplit = useCallback(
+    (axis: "col" | "row", ratios: number[]) => {
+      const curr = paneLayoutRef.current;
+      const next: MultiPaneLayout =
+        axis === "col" ? { ...curr, colRatios: ratios } : { ...curr, rowRatios: ratios };
+      persistPaneLayout(next);
+    },
+    [persistPaneLayout]
+  );
+
+  const handleSplitSessionToPane = useCallback(
+    (summary: SessionSummary) => {
+      const ws =
+        workspaces.find((w) => w.id === summary.workspaceId) ?? activeWorkspace;
+      if (!ws) return;
+      handleSplitPane({
+        kind: "chat",
+        workspacePath: ws.path,
+        conversationId: summary.conversationId,
+      });
+    },
+    [activeWorkspace, handleSplitPane, workspaces]
+  );
+
+  const handleOpenDiffInPane = useCallback(
+    (diff: FileDiff) => {
+      setRecentDiffs((prev) => ({ ...prev, [diff.path]: diff }));
+      handleSplitPane({
+        kind: "diff",
+        workspacePath: activeWorkspace?.path ?? null,
+        filePath: diff.path,
+        title: diff.path.split(/[\\/]/).pop() ?? diff.path,
+      });
+    },
+    [activeWorkspace?.path, handleSplitPane]
+  );
+
+  const handleSendPromptInPane = useCallback(
+    async (paneId: string, text: string, attachments: string[]) => {
+      if (paneId === paneLayoutRef.current.activePaneId) {
+        await handleSendPrompt(text, attachments);
+        return;
+      }
+      const targetSess = paneSessionsRef.current[paneId];
+      if (!targetSess) return;
+      const clean = text.trim();
+      if (!clean && attachments.length === 0) return;
+      setPaneEntries((prev) => ({
+        ...prev,
+        [paneId]: appendUserEntry(prev[paneId] ?? [], clean, attachments),
+      }));
+      try {
+        await sendPrompt({
+          sessionId: targetSess.sessionId,
+          text: clean,
+          attachments,
+        });
+      } catch (err) {
+        const normalized = normalizeUnknownError(err);
+        setPaneEntries((prev) => ({
+          ...prev,
+          [paneId]: applySessionError(prev[paneId] ?? [], normalized),
+        }));
+      }
+    },
+    [handleSendPrompt]
+  );
+
+  const handleCancelTurnInPane = useCallback(
+    async (paneId: string) => {
+      if (paneId === paneLayoutRef.current.activePaneId) {
+        await handleCancelTurn();
+        return;
+      }
+      const targetSess = paneSessionsRef.current[paneId];
+      if (!targetSess) return;
+      try {
+        await cancelTurn(targetSess.sessionId);
+      } catch (err) {
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [handleCancelTurn]
+  );
+
+  const handleRespondPermissionInPane = useCallback(
+    async (paneId: string, requestId: string, decision: PermissionDecision) => {
+      if (paneId === paneLayoutRef.current.activePaneId) {
+        await handleRespondPermission(requestId, decision);
+        return;
+      }
+      const targetSess = paneSessionsRef.current[paneId];
+      if (!targetSess) return;
+      setPaneEntries((prev) => ({
+        ...prev,
+        [paneId]: setPermissionSubmitting(prev[paneId] ?? [], requestId, true),
+      }));
+      try {
+        await respondPermission({
+          sessionId: targetSess.sessionId,
+          requestId,
+          decision,
+        });
+        setPaneEntries((prev) => ({
+          ...prev,
+          [paneId]: resolvePermissionEntry(prev[paneId] ?? [], requestId, decision),
+        }));
+      } catch (err) {
+        setPaneEntries((prev) => ({
+          ...prev,
+          [paneId]: setPermissionSubmitting(prev[paneId] ?? [], requestId, false),
+        }));
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [handleRespondPermission]
+  );
+
+  const handleRestartSessionInPane = useCallback(
+    async (paneId: string) => {
+      if (paneId === paneLayoutRef.current.activePaneId) {
+        await handleRestartSession();
+        return;
+      }
+      const targetSess = paneSessionsRef.current[paneId];
+      const wsPath = targetSess?.workspacePath ?? activeWorkspace?.path;
+      if (!wsPath) return;
+      await startChatInSecondaryPane(paneId, wsPath, targetSess?.conversationId ?? null);
+    },
+    [activeWorkspace?.path, handleRestartSession, startChatInSecondaryPane]
+  );
+
   return {
     booting,
     checkingHealth,
@@ -1264,6 +1708,10 @@ export function useAppController() {
     resumedWithoutHistory,
     entries,
     pendingPermission,
+    paneLayout,
+    paneSessions,
+    paneEntries,
+    recentDiffs,
     stderrLines,
     unreadStderrWarnings,
     globalError,
@@ -1318,6 +1766,19 @@ export function useAppController() {
     handleUpdateNotificationPrefs,
     handleToggleNotifications,
     handleSendTestNotification,
+    handleFocusPane,
+    handleFocusPaneByIndex,
+    handleSetLayoutPreset,
+    handleSplitPane,
+    handleClosePane,
+    handleChangePaneContent,
+    handleResizePaneSplit,
+    handleSplitSessionToPane,
+    handleOpenDiffInPane,
+    handleSendPromptInPane,
+    handleCancelTurnInPane,
+    handleRespondPermissionInPane,
+    handleRestartSessionInPane,
     loadUsageOverview,
     clearStderr,
   };

@@ -154,7 +154,8 @@ pub fn run() {
             commands::send_test_notification,
             commands::list_active_sessions,
             commands::get_pane_layout,
-            commands::save_pane_layout
+            commands::save_pane_layout,
+            commands::read_text_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

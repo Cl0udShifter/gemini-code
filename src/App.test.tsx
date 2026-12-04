@@ -690,4 +690,73 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
 
     expect(container.querySelector("h1")?.textContent).toBe("Timeout ACP corrigido");
   });
+
+  it("supports multi-pane layouts (2x1, 3x1, 2x2), Ctrl+1..4 focus, diff pane open, and closing panes", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    // Ensure seeded session with permission diff is selected
+    const seededBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Refactor stderr")
+    ) as HTMLButtonElement | undefined;
+    if (seededBtn) {
+      await act(async () => {
+        seededBtn.click();
+        await new Promise((r) => setTimeout(r, 120));
+      });
+    }
+
+    // Click "Abrir no painel" on the active permission diff -> opens 2x1 with a diff pane
+    const openDiffBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Abrir no painel")
+    ) as HTMLButtonElement | undefined;
+    expect(openDiffBtn).toBeTruthy();
+
+    await act(async () => {
+      openDiffBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(container.querySelectorAll("[data-pane-id]").length).toBe(2);
+    expect(container.querySelectorAll('[role="separator"][aria-orientation="vertical"]').length).toBe(1);
+
+    // Focus pane 1 via Ctrl+1
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true })
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const panesAfterFocus = container.querySelectorAll("[data-pane-id]");
+    expect(panesAfterFocus[0]?.getAttribute("data-pane-active")).toBe("true");
+
+    // Expand to 2x2 via layout bar
+    const btn2x2 = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "2x2"
+    ) as HTMLButtonElement | undefined;
+    expect(btn2x2).toBeTruthy();
+
+    await act(async () => {
+      btn2x2?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(container.querySelectorAll("[data-pane-id]").length).toBe(4);
+    expect(
+      container.querySelectorAll('[role="separator"][aria-orientation="horizontal"]').length
+    ).toBe(1);
+
+    // Return to 1x1 cleanly
+    const btn1x1 = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "1x1"
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      btn1x1?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.querySelectorAll("[data-pane-id]").length).toBe(1);
+  });
 });

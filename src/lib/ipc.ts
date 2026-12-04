@@ -20,6 +20,7 @@ import {
   previewListWorkspaces,
   previewPinSession,
   previewReadCliSettings,
+  previewReadTextFile,
   previewRemoveWorkspace,
   previewRenameSession,
   previewRespondPermission,
@@ -798,6 +799,11 @@ export async function savePaneLayout(
 ): Promise<MultiPaneLayout> {
   if (!isTauriRuntime()) return previewSavePaneLayout(layout);
   return invoke<MultiPaneLayout>("save_pane_layout", { layout });
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  if (!isTauriRuntime()) return previewReadTextFile(path);
+  return invoke<string>("read_text_file", { path });
 }
 
 export async function subscribeCoreEvents(

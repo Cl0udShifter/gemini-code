@@ -56,6 +56,19 @@ export async function pickAttachmentFilesDialog(): Promise<string[]> {
   return typeof selected === "string" ? [selected] : [];
 }
 
+export async function pickTextFileDialog(title: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export async function checkForAppUpdate(): Promise<UpdateStatus> {
   if (!isTauriRuntime()) {
     return {

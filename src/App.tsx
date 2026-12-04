@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { useAppController } from "./state/useAppController";
 import { HealthGate } from "./components/HealthGate";
 import { Sidebar } from "./components/Sidebar";
-import { TranscriptView } from "./components/TranscriptView";
-import { ComposerBar } from "./components/ComposerBar";
+import { PaneLayoutBar } from "./components/PaneLayoutBar";
+import { MultiPaneGrid } from "./components/MultiPaneGrid";
 import { StderrDrawer } from "./components/StderrDrawer";
 import { Statusline } from "./components/Statusline";
 import { CommandPalette } from "./components/CommandPalette";
@@ -54,6 +54,32 @@ export function App() {
         e.preventDefault();
         void ctrl.handleNewSession();
         return;
+      }
+
+      if (mod && !e.altKey && (e.key === "\\" || e.code === "Backslash")) {
+        e.preventDefault();
+        ctrl.handleSplitPane();
+        return;
+      }
+
+      if (
+        mod &&
+        !e.altKey &&
+        e.key.toLowerCase() === "w" &&
+        (e.shiftKey || ctrl.paneLayout.panes.length > 1)
+      ) {
+        e.preventDefault();
+        ctrl.handleClosePane();
+        return;
+      }
+
+      if (mod && !e.altKey && !e.shiftKey && ["1", "2", "3", "4"].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx < ctrl.paneLayout.panes.length) {
+          e.preventDefault();
+          ctrl.handleFocusPaneByIndex(idx);
+          return;
+        }
       }
 
       if (e.shiftKey && e.key === "Tab" && !mod && !e.altKey) {
@@ -202,6 +228,7 @@ export function App() {
             onAddWorkspace={(path, label) => ctrl.handleAddWorkspace(path, label)}
             onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
             onSelectSession={(s) => void ctrl.handleSelectSession(s)}
+            onSplitSession={ctrl.handleSplitSessionToPane}
             onNewSession={() => void ctrl.handleNewSession()}
             onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
@@ -266,26 +293,66 @@ export function App() {
             />
           ) : (
             <>
-              <TranscriptView
-                workspace={ctrl.activeWorkspace}
-                session={ctrl.session}
-                sessionSummary={activeSessionSummary}
+              <PaneLayoutBar
+                preset={ctrl.paneLayout.preset}
+                paneCount={ctrl.paneLayout.panes.length}
+                activePaneIndex={Math.max(
+                  0,
+                  ctrl.paneLayout.panes.findIndex(
+                    (p) => p.id === ctrl.paneLayout.activePaneId
+                  )
+                )}
+                sidebarOpen={ctrl.sidebarOpen}
+                onToggleSidebar={ctrl.toggleSidebar}
+                onSelectPreset={ctrl.handleSetLayoutPreset}
+                onSplitPane={() => ctrl.handleSplitPane()}
+                onOpenPalette={() => ctrl.setPaletteOpen(true)}
+              />
+
+              <MultiPaneGrid
+                layout={ctrl.paneLayout}
+                workspaces={ctrl.workspaces}
+                activeWorkspace={ctrl.activeWorkspace}
+                sessions={ctrl.sessions}
+                paneSessions={ctrl.paneSessions}
+                paneEntries={ctrl.paneEntries}
+                activeSession={ctrl.session}
+                activeEntries={ctrl.entries}
                 startingSession={ctrl.startingSession}
                 loadingHistory={ctrl.loadingHistory}
                 resumedWithoutHistory={ctrl.resumedWithoutHistory}
-                entries={ctrl.entries}
-                sidebarOpen={ctrl.sidebarOpen}
                 globalError={ctrl.globalError}
+                contextStatus={ctrl.contextStatus}
+                showContextAlert={showContextAlert}
+                compacting={ctrl.compacting}
+                sidebarOpen={ctrl.sidebarOpen}
+                composerInsert={ctrl.composerInsert}
+                recentDiffs={ctrl.recentDiffs}
+                onFocusPane={ctrl.handleFocusPane}
+                onClosePane={ctrl.handleClosePane}
+                onChangePaneContent={ctrl.handleChangePaneContent}
+                onResizeSplit={ctrl.handleResizePaneSplit}
                 onToggleSidebar={ctrl.toggleSidebar}
                 onOpenPalette={() => ctrl.setPaletteOpen(true)}
                 onAddWorkspace={(path) => void ctrl.handleAddWorkspace(path)}
                 onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
-                onRestartSession={() => void ctrl.handleRestartSession()}
-                onRespondPermission={(reqId, decision) =>
-                  void ctrl.handleRespondPermission(reqId, decision)
+                onRestartSessionInPane={(paneId) =>
+                  void ctrl.handleRestartSessionInPane(paneId)
                 }
+                onRespondPermissionInPane={(paneId, reqId, decision) =>
+                  void ctrl.handleRespondPermissionInPane(paneId, reqId, decision)
+                }
+                onSendPromptInPane={ctrl.handleSendPromptInPane}
+                onCancelTurnInPane={(paneId) => void ctrl.handleCancelTurnInPane(paneId)}
+                onCompactSession={() => void ctrl.handleCompactSession()}
+                onDismissContextAlert={() => {
+                  if (ctrl.contextStatus) {
+                    ctrl.setDismissedAlertLevel(ctrl.contextStatus.level);
+                  }
+                }}
                 onOpenStderr={() => ctrl.setStderrOpen(true)}
                 onDismissGlobalError={() => ctrl.setGlobalError(null)}
+                onOpenDiffInPane={ctrl.handleOpenDiffInPane}
               />
 
               <StderrDrawer
@@ -293,24 +360,6 @@ export function App() {
                 lines={ctrl.stderrLines}
                 onClose={() => ctrl.setStderrOpen(false)}
                 onClear={ctrl.clearStderr}
-              />
-
-              <ComposerBar
-                session={ctrl.session}
-                disabled={!ctrl.activeWorkspace || ctrl.startingSession}
-                hasPendingPermission={Boolean(ctrl.pendingPermission)}
-                draftInsert={ctrl.composerInsert}
-                contextStatus={ctrl.contextStatus}
-                showContextAlert={showContextAlert}
-                compacting={ctrl.compacting}
-                onCompactNow={() => void ctrl.handleCompactSession()}
-                onDismissContextAlert={() => {
-                  if (ctrl.contextStatus) {
-                    ctrl.setDismissedAlertLevel(ctrl.contextStatus.level);
-                  }
-                }}
-                onSend={ctrl.handleSendPrompt}
-                onCancel={() => void ctrl.handleCancelTurn()}
               />
             </>
           )}
@@ -349,6 +398,7 @@ export function App() {
         activeSessionSummary={activeSessionSummary}
         models={ctrl.models}
         notificationsEnabled={ctrl.notificationPrefs?.enabled ?? true}
+        paneCount={ctrl.paneLayout.panes.length}
         onClose={() => ctrl.setPaletteOpen(false)}
         onNewSession={() => void ctrl.handleNewSession()}
         onSelectSession={(s) => void ctrl.handleSelectSession(s)}
@@ -368,6 +418,9 @@ export function App() {
           ctrl.setActiveView("session");
           void ctrl.handleCompactSession();
         }}
+        onSetLayoutPreset={ctrl.handleSetLayoutPreset}
+        onSplitPane={() => ctrl.handleSplitPane()}
+        onClosePane={() => ctrl.handleClosePane()}
         onToggleNotifications={() => void ctrl.handleToggleNotifications()}
         onSendTestNotification={() => void ctrl.handleSendTestNotification()}
         onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}

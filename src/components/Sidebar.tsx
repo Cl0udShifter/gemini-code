@@ -22,6 +22,7 @@ interface SidebarProps {
   onAddWorkspace: (path: string, label?: string) => Promise<Workspace | null>;
   onRemoveWorkspace: (workspaceId: string) => void;
   onSelectSession: (summary: SessionSummary) => void;
+  onSplitSession?: (summary: SessionSummary) => void;
   onNewSession: () => void;
   onPinSession: (conversationId: string, pinned: boolean) => void;
   onRenameSession: (conversationId: string, title: string) => void;
@@ -55,6 +56,7 @@ export function Sidebar({
   onAddWorkspace,
   onRemoveWorkspace,
   onSelectSession,
+  onSplitSession,
   onNewSession,
   onPinSession,
   onRenameSession,
@@ -240,6 +242,21 @@ export function Sidebar({
             </div>
           ) : (
             <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]">
+              {onSplitSession ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSplitSession(summary);
+                    onCloseMobile();
+                  }}
+                  className="bg-transparent border-0 p-0 cursor-pointer hover:text-[#E59A63]"
+                  style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-tui)" }}
+                  title="Abrir sessao em painel ao lado"
+                  aria-label={`Abrir sessao ${summary.title} em painel ao lado`}
+                >
+                  [|]
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => onPinSession(summary.conversationId, !summary.pinned)}

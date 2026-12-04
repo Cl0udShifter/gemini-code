@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   ErrorPayload,
+  FileDiff,
   PermissionDecision,
   SessionState,
   SessionSummary,
@@ -23,6 +24,7 @@ interface TranscriptViewProps {
   entries: TranscriptEntry[];
   sidebarOpen: boolean;
   globalError: ErrorPayload | null;
+  compactHeader?: boolean;
   onToggleSidebar: () => void;
   onOpenPalette: () => void;
   onAddWorkspace: (path: string) => void;
@@ -31,6 +33,7 @@ interface TranscriptViewProps {
   onRespondPermission: (requestId: string, decision: PermissionDecision) => void;
   onOpenStderr: () => void;
   onDismissGlobalError: () => void;
+  onOpenDiffInPane?: (diff: FileDiff) => void;
 }
 
 function statusBadge(status: SessionState["status"] | undefined) {
@@ -60,7 +63,15 @@ function summarizeToolParams(params: Record<string, unknown>): string {
   return `${keys.length} param${keys.length > 1 ? "s" : ""}`;
 }
 
-function ToolRow({ tool, restored }: { tool: ToolCallState; restored?: boolean }) {
+function ToolRow({
+  tool,
+  restored,
+  onOpenDiffInPane,
+}: {
+  tool: ToolCallState;
+  restored?: boolean;
+  onOpenDiffInPane?: (diff: FileDiff) => void;
+}) {
   const [expanded, setExpanded] = useState(
     restored ? false : Boolean(tool.error || tool.diff)
   );
@@ -141,13 +152,24 @@ function ToolRow({ tool, restored }: { tool: ToolCallState; restored?: boolean }
             }}
           >
             <span>call:{tool.callId}</span>
-            <button
-              type="button"
-              onClick={() => void handleCopyOutput()}
-              className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
-            >
-              {copied ? "copied" : "copy"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {tool.diff && onOpenDiffInPane ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenDiffInPane(tool.diff!)}
+                  className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+                >
+                  Abrir no painel
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void handleCopyOutput()}
+                className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+              >
+                {copied ? "copied" : "copy"}
+              </button>
+            </div>
           </div>
 
           {Object.keys(tool.parameters).length > 0 ? (
@@ -336,6 +358,7 @@ export function TranscriptView({
   entries,
   sidebarOpen,
   globalError,
+  compactHeader = false,
   onToggleSidebar,
   onOpenPalette,
   onAddWorkspace,
@@ -344,6 +367,7 @@ export function TranscriptView({
   onRespondPermission,
   onOpenStderr,
   onDismissGlobalError,
+  onOpenDiffInPane,
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [manualWsPath, setManualWsPath] = useState("");
@@ -416,15 +440,17 @@ export function TranscriptView({
           style={{ borderBottom: "1px solid var(--border-default)" }}
         >
           <div className="min-w-0 flex items-start gap-2.5">
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              className="tui-btn tui-btn-ghost !h-[26px] !px-2 !text-[12px] shrink-0"
-              aria-label={sidebarOpen ? "Recolher sidebar" : "Abrir sidebar"}
-              title="Alternar sidebar (Ctrl+B)"
-            >
-              {sidebarOpen ? "[<]" : "[>]"}
-            </button>
+            {!compactHeader ? (
+              <button
+                type="button"
+                onClick={onToggleSidebar}
+                className="tui-btn tui-btn-ghost !h-[26px] !px-2 !text-[12px] shrink-0"
+                aria-label={sidebarOpen ? "Recolher sidebar" : "Abrir sidebar"}
+                title="Alternar sidebar (Ctrl+B)"
+              >
+                {sidebarOpen ? "[<]" : "[>]"}
+              </button>
+            ) : null}
             <div className="min-w-0">
               {workspace && session && editingHeaderTitle ? (
                 <form
@@ -477,14 +503,16 @@ export function TranscriptView({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenPalette}
-              className="tui-btn tui-btn-ghost !h-[24px] !px-2 !text-[11.5px]"
-              title="Abrir Command Palette (Ctrl+K)"
-            >
-              <span className="tui-kbd">Ctrl+K</span>
-            </button>
+            {!compactHeader ? (
+              <button
+                type="button"
+                onClick={onOpenPalette}
+                className="tui-btn tui-btn-ghost !h-[24px] !px-2 !text-[11.5px]"
+                title="Abrir Command Palette (Ctrl+K)"
+              >
+                <span className="tui-kbd">Ctrl+K</span>
+              </button>
+            ) : null}
             <span
               className={`text-[12px] font-medium ${badge.pulse ? "tui-pulse" : ""}`}
               style={{ color: badge.color }}
@@ -713,6 +741,7 @@ export function TranscriptView({
                     key={entry.id}
                     tool={entry.tool}
                     restored={entry.restored}
+                    onOpenDiffInPane={onOpenDiffInPane}
                   />
                 );
               }
@@ -794,12 +823,23 @@ export function TranscriptView({
                           </span>
                         ) : null}
                       </div>
-                      <span
-                        className="text-[11.5px] shrink-0"
-                        style={{ color: "var(--fg-muted)" }}
-                      >
-                        {request.requestId}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {request.diff && onOpenDiffInPane ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDiffInPane(request.diff!)}
+                            className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+                          >
+                            Abrir no painel
+                          </button>
+                        ) : null}
+                        <span
+                          className="text-[11.5px] shrink-0"
+                          style={{ color: "var(--fg-muted)" }}
+                        >
+                          {request.requestId}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Inline Unified Diff OR Parameters JSON */}
