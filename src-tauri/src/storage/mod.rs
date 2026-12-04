@@ -281,10 +281,10 @@ impl AppStore {
              ON CONFLICT(conversation_id) DO UPDATE SET
                 workspace_id = COALESCE(excluded.workspace_id, session_metadata.workspace_id),
                 custom_title = COALESCE(excluded.custom_title, session_metadata.custom_title),
-                total_input_tokens = excluded.total_input_tokens,
-                total_output_tokens = excluded.total_output_tokens,
-                total_thinking_tokens = excluded.total_thinking_tokens,
-                total_cache_read_tokens = excluded.total_cache_read_tokens,
+                total_input_tokens = MAX(session_metadata.total_input_tokens, excluded.total_input_tokens),
+                total_output_tokens = MAX(session_metadata.total_output_tokens, excluded.total_output_tokens),
+                total_thinking_tokens = MAX(session_metadata.total_thinking_tokens, excluded.total_thinking_tokens),
+                total_cache_read_tokens = MAX(session_metadata.total_cache_read_tokens, excluded.total_cache_read_tokens),
                 updated_at = excluded.updated_at",
             params![
                 conversation_id,
@@ -298,6 +298,32 @@ impl AppStore {
             ],
         )?;
         Ok(())
+    }
+
+    pub fn get_session_usage(&self, conversation_id: &str) -> Result<Option<TokenUsage>, AppError> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let usage = conn
+            .query_row(
+                "SELECT total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens
+                 FROM session_metadata
+                 WHERE conversation_id = ?1",
+                params![conversation_id],
+                |row| {
+                    let input = row.get::<_, i64>(0)?.max(0) as u64;
+                    let output = row.get::<_, i64>(1)?.max(0) as u64;
+                    let thinking = row.get::<_, i64>(2)?.max(0) as u64;
+                    let cache_read = row.get::<_, i64>(3)?.max(0) as u64;
+                    Ok(TokenUsage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        thinking_tokens: thinking,
+                        cache_read_tokens: cache_read,
+                        total_tokens: input.saturating_add(output).saturating_add(thinking),
+                    })
+                },
+            )
+            .optional()?;
+        Ok(usage)
     }
 
     /// Sets `custom_title` for a conversation only if it does not already have one.
@@ -923,5 +949,50 @@ mod tests {
 
         let list = store.list_session_metadata(None).unwrap();
         assert_eq!(list[0].title, "Meu titulo manual");
+    }
+
+    #[test]
+    fn preserves_persisted_session_usage_across_restart_upsert() {
+        let store = AppStore::open_in_memory().unwrap();
+        let conv = "conv-usage-persist";
+
+        let initial_usage = TokenUsage {
+            input_tokens: 12_900,
+            output_tokens: 186,
+            thinking_tokens: 420,
+            cache_read_tokens: 4_000,
+            total_tokens: 13_506,
+        };
+        store
+            .upsert_session_metadata(conv, None, None, &initial_usage)
+            .unwrap();
+
+        // Resuming the session loads persisted usage and a zero-usage upsert must not wipe it
+        let loaded = store.get_session_usage(conv).unwrap().expect("saved usage");
+        assert_eq!(loaded, initial_usage);
+
+        store
+            .upsert_session_metadata(conv, None, None, &TokenUsage::default())
+            .unwrap();
+        let after_zero_upsert = store.get_session_usage(conv).unwrap().expect("preserved usage");
+        assert_eq!(after_zero_upsert, initial_usage);
+
+        // Accumulating additional tokens updates the persisted totals
+        let mut accumulated = loaded;
+        accumulated.accumulate(&TokenUsage {
+            input_tokens: 1_000,
+            output_tokens: 200,
+            thinking_tokens: 0,
+            cache_read_tokens: 500,
+            total_tokens: 1_200,
+        });
+        store
+            .upsert_session_metadata(conv, None, None, &accumulated)
+            .unwrap();
+        let updated = store.get_session_usage(conv).unwrap().expect("updated usage");
+        assert_eq!(updated.total_tokens, 14_706);
+        assert_eq!(updated.input_tokens, 13_900);
+        assert_eq!(updated.output_tokens, 386);
+        assert_eq!(updated.cache_read_tokens, 4_500);
     }
 }

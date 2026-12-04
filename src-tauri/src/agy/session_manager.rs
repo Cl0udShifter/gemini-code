@@ -50,7 +50,7 @@ type AcpChild = Child;
 use crate::core::{
     derive_session_title, now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
     PermissionDecision, SessionContextStatus, SessionErrorEvent, SessionHistoryEvent, SessionState,
-    SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent, TokenUsage, TurnCompleteEvent,
+    SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent, TurnCompleteEvent,
     TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
@@ -407,6 +407,13 @@ impl SessionManager {
             .or(requested_conv_id)
             .unwrap_or_else(|| session_id.clone());
 
+        let persisted_usage = self
+            .store
+            .get_session_usage(&acp_sid)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+
         let initial_state = SessionState {
             session_id: session_id.clone(),
             conversation_id: acp_sid.clone(),
@@ -415,7 +422,7 @@ impl SessionManager {
             model: input.model.clone(),
             effort: input.effort.unwrap_or_default(),
             mode: input.mode.unwrap_or_default(),
-            usage: TokenUsage::default(),
+            usage: persisted_usage,
         };
 
         let active = Arc::new(ActiveSession {
