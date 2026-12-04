@@ -1,7 +1,7 @@
 {
   "name": "gemini-code",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Windows desktop UI for the official Antigravity CLI (agy)",
   "type": "module",
   "scripts": {
