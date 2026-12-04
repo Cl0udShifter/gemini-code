@@ -727,6 +727,12 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       await new Promise((r) => setTimeout(r, 60));
     });
     expect(container.querySelectorAll("[data-pane-id]").length).toBe(2);
+    // Split pane headers do not duplicate chat/file/diff/preview buttons
+    const firstPaneButtons = Array.from(
+      container.querySelector('[data-pane-id]')?.querySelectorAll("button") ?? []
+    ).map((b) => b.textContent?.trim());
+    expect(firstPaneButtons).not.toContain("chat");
+    expect(firstPaneButtons).not.toContain("preview");
 
     // Dragging an unopened session into the grid opens it as pane 3 and marks it non-draggable
     const unopenedSessionRow = Array.from(

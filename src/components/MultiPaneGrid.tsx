@@ -23,8 +23,6 @@ import { TranscriptView } from "./TranscriptView";
 import { ComposerBar } from "./ComposerBar";
 import { AuxPaneView } from "./AuxPaneView";
 
-const PANE_KINDS: Array<PaneContent["kind"]> = ["chat", "file", "diff", "preview"];
-
 interface MultiPaneGridProps {
   layout: MultiPaneLayout;
   workspaces: Workspace[];
@@ -63,22 +61,6 @@ interface MultiPaneGridProps {
   onDismissGlobalError: () => void;
   onOpenDiffInPane: (diff: FileDiff) => void;
   onDropSession: (conversationId: string) => void;
-}
-
-function defaultContentForKind(
-  kind: PaneContent["kind"],
-  workspacePath: string | null
-): PaneContent {
-  if (kind === "chat") {
-    return { kind: "chat", workspacePath, conversationId: null };
-  }
-  if (kind === "file") {
-    return { kind: "file", workspacePath, filePath: "", line: null };
-  }
-  if (kind === "diff") {
-    return { kind: "diff", workspacePath, filePath: "", title: null };
-  }
-  return { kind: "preview", workspacePath, filePath: "", title: null };
 }
 
 export function MultiPaneGrid({
@@ -253,58 +235,14 @@ export function MultiPaneGrid({
               color: "var(--fg-muted)",
             }}
           >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className="font-semibold shrink-0"
-                style={{
-                  color: isActive ? "var(--accent-amber)" : "var(--fg-subtle)",
-                }}
-              >
-                [{index + 1}]
-              </span>
-              <div className="flex items-center gap-0.5 shrink-0">
-                {PANE_KINDS.map((kind) => {
-                  const selected = pane.content.kind === kind;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!selected) {
-                          onChangePaneContent(
-                            pane.id,
-                            defaultContentForKind(kind, paneWorkspace?.path ?? null)
-                          );
-                        }
-                      }}
-                      className="px-1.5 py-0.5 rounded-[2px] text-[10.5px] cursor-pointer"
-                      style={{
-                        backgroundColor: selected
-                          ? "var(--bg-input)"
-                          : "transparent",
-                        color: selected
-                          ? "var(--fg-primary)"
-                          : "var(--fg-subtle)",
-                        border: "none",
-                        fontFamily: "var(--font-tui)",
-                      }}
-                    >
-                      {kind}
-                    </button>
-                  );
-                })}
-              </div>
-              {paneWorkspace ? (
-                <span
-                  className="truncate hidden sm:inline"
-                  style={{ color: "var(--fg-subtle)" }}
-                  title={paneWorkspace.path}
-                >
-                  · {paneWorkspace.label}
-                </span>
-              ) : null}
-            </div>
+            <span
+              className="font-semibold shrink-0"
+              style={{
+                color: isActive ? "var(--accent-amber)" : "var(--fg-subtle)",
+              }}
+            >
+              [{index + 1}]
+            </span>
 
             {isMulti ? (
               <button
