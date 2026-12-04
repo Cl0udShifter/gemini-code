@@ -783,7 +783,7 @@ let previewNotificationPrefs: NotificationPreferences = {
   enabled: true,
   notifyOnPermission: true,
   notifyOnLongTurn: true,
-  longTurnThresholdMs: 15_000,
+  longTurnThresholdMs: 0,
 };
 
 export async function previewGetNotificationPreferences(): Promise<NotificationPreferences> {

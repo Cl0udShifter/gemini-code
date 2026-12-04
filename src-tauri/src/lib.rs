@@ -2,12 +2,12 @@ pub mod agy;
 pub mod commands;
 pub mod core;
 pub mod error;
+pub mod notifications;
 pub mod storage;
 
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
@@ -44,13 +44,7 @@ impl TauriEventSink {
         if let Some(notif) =
             build_desktop_notification(event, &prefs, self.is_main_window_in_background())
         {
-            let _ = self
-                .app
-                .notification()
-                .builder()
-                .title(notif.title)
-                .body(notif.body)
-                .show();
+            let _ = notifications::send_desktop_notification(&self.app, &notif.title, &notif.body);
         }
     }
 }
@@ -99,6 +93,13 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            let _ = notifications::ensure_windows_aumid_registered(
+                &app.config().identifier,
+                app.config()
+                    .product_name
+                    .as_deref()
+                    .unwrap_or("Gemini Code"),
+            );
             let app_data_dir = app
                 .path()
                 .app_data_dir()

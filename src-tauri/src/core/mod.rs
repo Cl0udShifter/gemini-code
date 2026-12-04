@@ -391,7 +391,7 @@ impl SessionContextStatus {
     }
 }
 
-pub const DEFAULT_LONG_TURN_THRESHOLD_MS: u64 = 15_000;
+pub const DEFAULT_LONG_TURN_THRESHOLD_MS: u64 = 0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -447,8 +447,8 @@ pub fn build_desktop_notification(
             let dur = format_duration_short(ev.duration_ms);
             match ev.status {
                 TurnCompleteStatus::Success => Some(DesktopNotification {
-                    title: "Gemini Code: Turn completed".to_string(),
-                    body: format!("Finished in {dur}."),
+                    title: "Gemini Code: Task completed".to_string(),
+                    body: format!("Finished in {dur}. Ready for your next prompt."),
                 }),
                 TurnCompleteStatus::Error => Some(DesktopNotification {
                     title: "Gemini Code: Turn failed".to_string(),
@@ -462,6 +462,9 @@ pub fn build_desktop_notification(
 }
 
 fn format_duration_short(duration_ms: u64) -> String {
+    if duration_ms < 1000 {
+        return "<1s".to_string();
+    }
     let total_secs = duration_ms / 1000;
     if total_secs < 60 {
         format!("{total_secs}s")
@@ -677,14 +680,30 @@ mod tests {
         };
         assert!(build_desktop_notification(&perm_ev, &no_perm, true).is_none());
 
-        // Short turn below threshold does not notify
+        // Default threshold (0ms) notifies as soon as the AI finishes and waits for next prompt
+        let quick_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
+            session_id: "s1".to_string(),
+            turn_id: "t0".to_string(),
+            status: TurnCompleteStatus::Success,
+            duration_ms: 650,
+        });
+        let notif = build_desktop_notification(&quick_turn, &prefs, true)
+            .expect("quick completed task toast");
+        assert_eq!(notif.title, "Gemini Code: Task completed");
+        assert_eq!(notif.body, "Finished in <1s. Ready for your next prompt.");
+
+        // Custom threshold (15s) skips shorter turns and notifies longer turns
+        let with_threshold = NotificationPreferences {
+            long_turn_threshold_ms: 15_000,
+            ..prefs.clone()
+        };
         let short_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
             session_id: "s1".to_string(),
             turn_id: "t1".to_string(),
             status: TurnCompleteStatus::Success,
             duration_ms: 14_999,
         });
-        assert!(build_desktop_notification(&short_turn, &prefs, true).is_none());
+        assert!(build_desktop_notification(&short_turn, &with_threshold, true).is_none());
 
         // Long successful turn at/above threshold notifies
         let long_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
@@ -693,9 +712,10 @@ mod tests {
             status: TurnCompleteStatus::Success,
             duration_ms: 75_000,
         });
-        let notif = build_desktop_notification(&long_turn, &prefs, true).expect("long turn toast");
-        assert_eq!(notif.title, "Gemini Code: Turn completed");
-        assert_eq!(notif.body, "Finished in 1m 15s.");
+        let notif = build_desktop_notification(&long_turn, &with_threshold, true)
+            .expect("long turn toast");
+        assert_eq!(notif.title, "Gemini Code: Task completed");
+        assert_eq!(notif.body, "Finished in 1m 15s. Ready for your next prompt.");
 
         // Long failed turn notifies with error title
         let failed_turn = CoreEvent::TurnComplete(TurnCompleteEvent {

@@ -229,8 +229,8 @@ export interface UpdateStatus {
 export interface NotificationPreferences {
   enabled: boolean; // default: true
   notifyOnPermission: boolean; // default: true (immediate toast when main window is unfocused/minimized)
-  notifyOnLongTurn: boolean; // default: true (success/error turns >= longTurnThresholdMs; cancelled turns never notify)
-  longTurnThresholdMs: number; // default: 15000 (15 seconds)
+  notifyOnLongTurn: boolean; // default: true (notifies when AI finishes a task with success/error and waits for next prompt; cancelled turns never notify)
+  longTurnThresholdMs: number; // default: 0 (notify on any completed turn; set > 0 to only notify long turns)
 }
 ```
 
@@ -312,7 +312,7 @@ export interface ErrorPayload {
 | `compact_session` | `{ sessionId: string, instructions?: string }` | `void` | Explicitly trigger `/compact [instructions]` on the active ACP session (human-in-the-loop) |
 | `get_notification_preferences` | `void` | `NotificationPreferences` | Read Windows desktop notification preferences from SQLite (`ui_notification_preferences`) with defaults |
 | `set_notification_preferences` | `{ preferences: NotificationPreferences }` | `NotificationPreferences` | Persist Windows desktop notification preferences in SQLite |
-| `send_test_notification` | `void` | `void` | Immediately send a native Windows test toast via `tauri-plugin-notification` regardless of window focus |
+| `send_test_notification` | `void` | `void` | Register the Windows AUMID (`HKCU\Software\Classes\AppUserModelId\com.cl0udshifter.gemini-code`) and synchronously send a native WinRT test toast regardless of window focus |
 
 ## 6. Tauri Events (Core -> UI)
 

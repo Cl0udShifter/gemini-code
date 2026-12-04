@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tauri::{AppHandle, State};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::agy;
 use crate::agy::session_manager::{
@@ -14,7 +13,8 @@ use crate::core::{
     NotificationPreferences, PermissionDecision, PluginInfo, SessionContextStatus, SessionState,
     SessionSummary, TokenUsage, Workspace,
 };
-use crate::error::{AppError, ErrorCode};
+use crate::error::AppError;
+use crate::notifications;
 use crate::storage::AppStore;
 
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
@@ -425,16 +425,9 @@ pub fn set_notification_preferences(
 
 #[tauri::command]
 pub fn send_test_notification(app: AppHandle) -> Result<(), AppError> {
-    app.notification()
-        .builder()
-        .title("Gemini Code")
-        .body("Windows desktop notifications are enabled.")
-        .show()
-        .map_err(|err| {
-            AppError::with_details(
-                ErrorCode::InvalidInput,
-                "Failed to display system notification",
-                err.to_string(),
-            )
-        })
+    notifications::send_desktop_notification(
+        &app,
+        "Gemini Code",
+        "Windows desktop notifications are enabled.",
+    )
 }

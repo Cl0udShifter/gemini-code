@@ -1255,6 +1255,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
  "thiserror 2.0.21",
  "tokio",
  "uuid",

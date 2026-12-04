@@ -1204,7 +1204,7 @@ export function useAppController() {
       enabled: true,
       notifyOnPermission: true,
       notifyOnLongTurn: true,
-      longTurnThresholdMs: 15_000,
+      longTurnThresholdMs: 0,
     };
     try {
       await handleUpdateNotificationPrefs({ ...base, enabled: !base.enabled });

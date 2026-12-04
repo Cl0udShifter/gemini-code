@@ -3,6 +3,7 @@ import type { ErrorPayload, NotificationPreferences } from "../lib/ipc";
 import { normalizeUnknownError } from "../lib/errors";
 
 const THRESHOLD_PRESETS: Array<{ label: string; ms: number }> = [
+  { label: "Sempre", ms: 0 },
   { label: "5s", ms: 5_000 },
   { label: "15s", ms: 15_000 },
   { label: "30s", ms: 30_000 },
@@ -63,7 +64,7 @@ export function NotificationsSettingsSection({
     enabled: true,
     notifyOnPermission: true,
     notifyOnLongTurn: true,
-    longTurnThresholdMs: 15_000,
+    longTurnThresholdMs: 0,
   };
 
   const applyChange = async (patch: Partial<NotificationPreferences>) => {
@@ -202,10 +203,10 @@ export function NotificationsSettingsSection({
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
               <div className="text-[12.5px]" style={{ color: "var(--fg-secondary)" }}>
-                Turno longo concluido
+                Tarefa concluida (aguardando proximo prompt)
               </div>
               <div className="text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
-                Notifica ao finalizar turnos (sucesso ou erro) acima do tempo minimo
+                Notifica quando a IA terminar de responder (sucesso ou erro). Use Sempre ou defina um tempo minimo.
               </div>
             </div>
             <ToggleChip
