@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "gemini-code"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "rusqlite",
  "serde",
