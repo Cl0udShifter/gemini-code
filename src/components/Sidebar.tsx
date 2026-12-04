@@ -23,6 +23,11 @@ interface SidebarProps {
   onAddWorkspace: (path: string, label?: string) => Promise<Workspace | null>;
   onRemoveWorkspace: (workspaceId: string) => void;
   onSelectSession: (summary: SessionSummary) => void;
+  onStartSessionDrag?: (
+    summary: SessionSummary,
+    clientX: number,
+    clientY: number
+  ) => void;
   onNewSession: () => void;
   onPinSession: (conversationId: string, pinned: boolean) => void;
   onRenameSession: (conversationId: string, title: string) => void;
@@ -57,6 +62,7 @@ export function Sidebar({
   onAddWorkspace,
   onRemoveWorkspace,
   onSelectSession,
+  onStartSessionDrag,
   onNewSession,
   onPinSession,
   onRenameSession,
@@ -194,22 +200,16 @@ export function Sidebar({
     return (
       <div
         key={summary.conversationId}
-        draggable={canDrag}
+        draggable={false}
         data-session-id={summary.conversationId}
         data-session-open={isOpenInPane ? "true" : "false"}
-        onDragStart={(e) => {
-          if (!canDrag) {
-            e.preventDefault();
-            return;
-          }
-          e.dataTransfer.setData(
-            "application/x-gemini-session",
-            summary.conversationId
-          );
-          e.dataTransfer.setData("text/plain", summary.conversationId);
-          e.dataTransfer.effectAllowed = "copy";
+        data-session-draggable={canDrag ? "true" : "false"}
+        onPointerDown={(e) => {
+          if (!canDrag || e.button !== 0 || !onStartSessionDrag) return;
+          if ((e.target as HTMLElement).closest("[data-no-drag]")) return;
+          onStartSessionDrag(summary, e.clientX, e.clientY);
         }}
-        className="group w-full px-2 py-2 rounded-[3px] transition-colors"
+        className="group w-full px-2 py-2 rounded-[3px] transition-colors select-none"
         style={{
           backgroundColor: isActive ? "var(--bg-input)" : "transparent",
           borderLeft: isActive
@@ -270,7 +270,10 @@ export function Sidebar({
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]">
+            <div
+              data-no-drag="true"
+              className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]"
+            >
               <button
                 type="button"
                 onClick={() => onPinSession(summary.conversationId, !summary.pinned)}

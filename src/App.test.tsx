@@ -734,54 +734,82 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(firstPaneButtons).not.toContain("chat");
     expect(firstPaneButtons).not.toContain("preview");
 
-    // Dragging an unopened session into the grid opens it as pane 3 and marks it non-draggable
+    // Dragging an unopened session via pointer events into the grid opens it as pane 3
+    // and marks it non-draggable
     const unopenedSessionRow = Array.from(
       container.querySelectorAll('[data-session-open="false"]')
     )[0] as HTMLElement | undefined;
     expect(unopenedSessionRow).toBeTruthy();
     const draggedConvId = unopenedSessionRow?.getAttribute("data-session-id") ?? "";
     expect(draggedConvId).toBeTruthy();
-    expect(unopenedSessionRow?.getAttribute("draggable")).toBe("true");
+    expect(unopenedSessionRow?.getAttribute("data-session-draggable")).toBe("true");
 
-    const gridDropZone = container.querySelector("[data-pane-id]")?.parentElement
-      ?.parentElement as HTMLElement | null;
+    const gridDropZone = container.querySelector(
+      '[data-pane-dropzone="true"]'
+    ) as HTMLElement | null;
     expect(gridDropZone).toBeTruthy();
+    if (gridDropZone) {
+      gridDropZone.getBoundingClientRect = () =>
+        ({
+          left: 250,
+          top: 32,
+          right: 1200,
+          bottom: 800,
+          width: 950,
+          height: 768,
+          x: 250,
+          y: 32,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
 
-    await act(async () => {
-      const dropEvent = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
-        dataTransfer: { getData: (t: string) => string; types: string[] };
-      };
-      Object.defineProperty(dropEvent, "dataTransfer", {
-        value: {
-          types: ["application/x-gemini-session"],
-          getData: () => draggedConvId,
-        },
+    const simulatePointerDrag = async (target: HTMLElement) => {
+      await act(async () => {
+        target.dispatchEvent(
+          new MouseEvent("pointerdown", {
+            bubbles: true,
+            button: 0,
+            clientX: 80,
+            clientY: 200,
+          })
+        );
       });
-      gridDropZone?.dispatchEvent(dropEvent);
-      await new Promise((r) => setTimeout(r, 80));
-    });
+      await act(async () => {
+        window.dispatchEvent(
+          new MouseEvent("pointermove", {
+            bubbles: true,
+            clientX: 520,
+            clientY: 320,
+          })
+        );
+      });
+      await act(async () => {
+        window.dispatchEvent(
+          new MouseEvent("pointerup", {
+            bubbles: true,
+            clientX: 520,
+            clientY: 320,
+          })
+        );
+        await new Promise((r) => setTimeout(r, 80));
+      });
+    };
+
+    if (unopenedSessionRow) {
+      await simulatePointerDrag(unopenedSessionRow);
+    }
 
     expect(container.querySelectorAll("[data-pane-id]").length).toBe(3);
     const nowOpenRow = container.querySelector(
       `[data-session-id="${draggedConvId}"]`
-    );
+    ) as HTMLElement | null;
     expect(nowOpenRow?.getAttribute("data-session-open")).toBe("true");
-    expect(nowOpenRow?.getAttribute("draggable")).toBe("false");
+    expect(nowOpenRow?.getAttribute("data-session-draggable")).toBe("false");
 
-    // Dropping the same session again must NOT create a duplicate pane
-    await act(async () => {
-      const dropEvent = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
-        dataTransfer: { getData: (t: string) => string; types: string[] };
-      };
-      Object.defineProperty(dropEvent, "dataTransfer", {
-        value: {
-          types: ["application/x-gemini-session"],
-          getData: () => draggedConvId,
-        },
-      });
-      gridDropZone?.dispatchEvent(dropEvent);
-      await new Promise((r) => setTimeout(r, 60));
-    });
+    // Trying to pointer-drag the already-open session must NOT create a duplicate pane
+    if (nowOpenRow) {
+      await simulatePointerDrag(nowOpenRow);
+    }
     expect(container.querySelectorAll("[data-pane-id]").length).toBe(3);
 
     // Focus pane 1 via Ctrl+1

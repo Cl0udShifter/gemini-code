@@ -61,6 +61,7 @@ interface MultiPaneGridProps {
   onDismissGlobalError: () => void;
   onOpenDiffInPane: (diff: FileDiff) => void;
   onDropSession: (conversationId: string) => void;
+  externalDragOver?: boolean;
 }
 
 export function MultiPaneGrid({
@@ -97,6 +98,7 @@ export function MultiPaneGrid({
   onDismissGlobalError,
   onOpenDiffInPane,
   onDropSession,
+  externalDragOver = false,
 }: MultiPaneGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -133,7 +135,7 @@ export function MultiPaneGrid({
     }
   };
 
-  const dropOverlay = dragOver ? (
+  const dropOverlay = dragOver || externalDragOver ? (
     <div
       className="pointer-events-none absolute inset-2 z-30 rounded-[3px] flex items-center justify-center"
       style={{
@@ -314,6 +316,7 @@ export function MultiPaneGrid({
     return (
       <div
         ref={containerRef}
+        data-pane-dropzone="true"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -330,6 +333,7 @@ export function MultiPaneGrid({
     return (
       <div
         ref={containerRef}
+        data-pane-dropzone="true"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -408,6 +412,7 @@ export function MultiPaneGrid({
   return (
     <div
       ref={containerRef}
+      data-pane-dropzone="true"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { SessionSummary } from "./lib/ipc";
 import { useAppController } from "./state/useAppController";
 import { HealthGate } from "./components/HealthGate";
 import { Sidebar } from "./components/Sidebar";
@@ -26,6 +27,70 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const ctrl = useAppController();
+  const [draggingSession, setDraggingSession] = useState<{
+    conversationId: string;
+    title: string;
+    x: number;
+    y: number;
+    overDropZone: boolean;
+  } | null>(null);
+  const suppressNextSessionClickRef = useRef(false);
+
+  const isPointInDropZone = useCallback((x: number, y: number): boolean => {
+    const zone = document.querySelector('[data-pane-dropzone="true"]');
+    if (!zone) return false;
+    const rect = zone.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }, []);
+
+  const handleStartSessionDrag = useCallback(
+    (summary: SessionSummary, startX: number, startY: number) => {
+      let activeDrag = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!activeDrag && Math.hypot(dx, dy) < 6) return;
+        activeDrag = true;
+        setDraggingSession({
+          conversationId: summary.conversationId,
+          title: summary.title,
+          x: ev.clientX,
+          y: ev.clientY,
+          overDropZone: isPointInDropZone(ev.clientX, ev.clientY),
+        });
+      };
+
+      const finish = (ev?: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKey);
+        if (activeDrag) {
+          suppressNextSessionClickRef.current = true;
+          setTimeout(() => {
+            suppressNextSessionClickRef.current = false;
+          }, 0);
+          if (ev && isPointInDropZone(ev.clientX, ev.clientY)) {
+            ctrl.handleDropSessionToPane(summary.conversationId);
+          }
+        }
+        setDraggingSession(null);
+      };
+
+      const onUp = (ev: PointerEvent) => finish(ev);
+      const onCancel = () => finish();
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") finish();
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKey);
+    },
+    [ctrl, isPointInDropZone]
+  );
 
   // Global keyboard contract (DESIGN.md section 8)
   useEffect(() => {
@@ -240,7 +305,11 @@ export function App() {
             onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
             onAddWorkspace={(path, label) => ctrl.handleAddWorkspace(path, label)}
             onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
-            onSelectSession={(s) => void ctrl.handleSelectSession(s)}
+            onSelectSession={(s) => {
+              if (suppressNextSessionClickRef.current) return;
+              void ctrl.handleSelectSession(s);
+            }}
+            onStartSessionDrag={handleStartSessionDrag}
             onNewSession={() => void ctrl.handleNewSession()}
             onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
@@ -361,6 +430,7 @@ export function App() {
                 onDismissGlobalError={() => ctrl.setGlobalError(null)}
                 onOpenDiffInPane={ctrl.handleOpenDiffInPane}
                 onDropSession={ctrl.handleDropSessionToPane}
+                externalDragOver={Boolean(draggingSession?.overDropZone)}
               />
 
               <StderrDrawer
@@ -439,6 +509,29 @@ export function App() {
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
         onSelectView={openView}
       />
+
+      {draggingSession ? (
+        <div
+          className="pointer-events-none fixed z-50 px-2.5 py-1 rounded-[3px] text-[12px] font-medium truncate max-w-[240px]"
+          style={{
+            left: draggingSession.x + 12,
+            top: draggingSession.y + 12,
+            backgroundColor: "var(--bg-elevated)",
+            border: `1px solid ${
+              draggingSession.overDropZone
+                ? "var(--accent-amber)"
+                : "var(--border-strong)"
+            }`,
+            color: draggingSession.overDropZone
+              ? "var(--accent-amber)"
+              : "var(--fg-primary)",
+            fontFamily: "var(--font-tui)",
+            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+          }}
+        >
+          [+] {draggingSession.title}
+        </div>
+      ) : null}
     </div>
   );
 }
