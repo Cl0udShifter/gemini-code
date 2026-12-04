@@ -1,4 +1,9 @@
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type {
   ErrorPayload,
   FileDiff,
@@ -36,15 +41,12 @@ interface MultiPaneGridProps {
   contextStatus: SessionContextStatus | null;
   showContextAlert: boolean;
   compacting: boolean;
-  sidebarOpen: boolean;
   composerInsert: ComposerDraftInsert | null;
   recentDiffs: Record<string, FileDiff>;
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onChangePaneContent: (paneId: string, content: PaneContent) => void;
   onResizeSplit: (axis: "col" | "row", ratios: number[]) => void;
-  onToggleSidebar: () => void;
-  onOpenPalette: () => void;
   onAddWorkspace: (path: string) => void;
   onRenameSession: (conversationId: string, title: string) => void;
   onRestartSessionInPane: (paneId: string) => void;
@@ -60,6 +62,7 @@ interface MultiPaneGridProps {
   onOpenStderr: () => void;
   onDismissGlobalError: () => void;
   onOpenDiffInPane: (diff: FileDiff) => void;
+  onDropSession: (conversationId: string) => void;
 }
 
 function defaultContentForKind(
@@ -94,15 +97,12 @@ export function MultiPaneGrid({
   contextStatus,
   showContextAlert,
   compacting,
-  sidebarOpen,
   composerInsert,
   recentDiffs,
   onFocusPane,
   onClosePane,
   onChangePaneContent,
   onResizeSplit,
-  onToggleSidebar,
-  onOpenPalette,
   onAddWorkspace,
   onRenameSession,
   onRestartSessionInPane,
@@ -114,11 +114,63 @@ export function MultiPaneGrid({
   onOpenStderr,
   onDismissGlobalError,
   onOpenDiffInPane,
+  onDropSession,
 }: MultiPaneGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [dragOver, setDragOver] = useState(false);
   const cols = presetCols(layout.preset);
   const rows = presetRows(layout.preset);
   const isMulti = layout.panes.length > 1;
+
+  const handleDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
+    const types = Array.from(e.dataTransfer.types);
+    if (
+      types.includes("application/x-gemini-session") ||
+      types.includes("text/plain")
+    ) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!dragOver) setDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: ReactDragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const convId =
+      e.dataTransfer.getData("application/x-gemini-session") ||
+      e.dataTransfer.getData("text/plain");
+    if (convId.trim()) {
+      onDropSession(convId.trim());
+    }
+  };
+
+  const dropOverlay = dragOver ? (
+    <div
+      className="pointer-events-none absolute inset-2 z-30 rounded-[3px] flex items-center justify-center"
+      style={{
+        backgroundColor: "rgba(27, 25, 24, 0.72)",
+        border: "1px dashed var(--accent-amber)",
+      }}
+    >
+      <span
+        className="px-3 py-1.5 rounded-[2px] text-[12px] font-semibold"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          border: "1px solid var(--accent-amber)",
+          color: "var(--accent-amber)",
+        }}
+      >
+        Solte para abrir sessao em painel dividido
+      </span>
+    </div>
+  ) : null;
 
   const startDrag = (
     axis: "col" | "row",
@@ -282,11 +334,7 @@ export function MultiPaneGrid({
               loadingHistory={isActive ? loadingHistory : false}
               resumedWithoutHistory={isActive ? resumedWithoutHistory : false}
               entries={paneEntryList}
-              sidebarOpen={sidebarOpen}
               globalError={isActive ? globalError : null}
-              compactHeader={isMulti}
-              onToggleSidebar={onToggleSidebar}
-              onOpenPalette={onOpenPalette}
               onAddWorkspace={onAddWorkspace}
               onRenameSession={onRenameSession}
               onRestartSession={() => onRestartSessionInPane(pane.id)}
@@ -326,8 +374,15 @@ export function MultiPaneGrid({
 
   if (layout.preset === "1x1" || layout.panes.length === 1) {
     return (
-      <div ref={containerRef} className="flex-1 flex flex-col min-w-0 min-h-0">
+      <div
+        ref={containerRef}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className="relative flex-1 flex flex-col min-w-0 min-h-0"
+      >
         {renderPane(layout.panes[0], 0)}
+        {dropOverlay}
       </div>
     );
   }
@@ -335,7 +390,13 @@ export function MultiPaneGrid({
   if (rows === 1) {
     // 2x1 or 3x1 horizontal columns with vertical resizable dividers
     return (
-      <div ref={containerRef} className="flex-1 flex min-w-0 min-h-0">
+      <div
+        ref={containerRef}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className="relative flex-1 flex min-w-0 min-h-0"
+      >
         {layout.panes.slice(0, cols).map((pane, colIdx) => {
           const ratio = layout.colRatios[colIdx] ?? 1 / cols;
           return (
@@ -363,6 +424,7 @@ export function MultiPaneGrid({
             </div>
           );
         })}
+        {dropOverlay}
       </div>
     );
   }
@@ -406,7 +468,13 @@ export function MultiPaneGrid({
   );
 
   return (
-    <div ref={containerRef} className="flex-1 flex flex-col min-w-0 min-h-0">
+    <div
+      ref={containerRef}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex-1 flex flex-col min-w-0 min-h-0"
+    >
       {renderGridRow(topRow, 0, row0Ratio)}
       <div
         role="separator"
@@ -422,6 +490,7 @@ export function MultiPaneGrid({
         />
       </div>
       {renderGridRow(bottomRow, 2, row1Ratio)}
+      {dropOverlay}
     </div>
   );
 }

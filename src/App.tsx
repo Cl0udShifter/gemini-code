@@ -185,6 +185,18 @@ export function App() {
       ctrl.dismissedAlertLevel !== ctrl.contextStatus.level
   );
 
+  const openConversationIds = new Set<string>();
+  if (ctrl.session?.conversationId) {
+    openConversationIds.add(ctrl.session.conversationId);
+  }
+  for (const pane of ctrl.paneLayout.panes) {
+    if (pane.content.kind === "chat") {
+      const convId =
+        ctrl.paneSessions[pane.id]?.conversationId ?? pane.content.conversationId;
+      if (convId) openConversationIds.add(convId);
+    }
+  }
+
   const openView = (view: typeof ctrl.activeView) => {
     ctrl.setActiveView(view);
     if (view === "usage") {
@@ -222,13 +234,13 @@ export function App() {
             activeWorkspace={ctrl.activeWorkspace}
             sessions={ctrl.sessions}
             activeSession={ctrl.session}
+            openConversationIds={openConversationIds}
             hasPendingPermission={Boolean(ctrl.pendingPermission)}
             activeView={ctrl.activeView}
             onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
             onAddWorkspace={(path, label) => ctrl.handleAddWorkspace(path, label)}
             onRemoveWorkspace={(id) => void ctrl.handleRemoveWorkspace(id)}
             onSelectSession={(s) => void ctrl.handleSelectSession(s)}
-            onSplitSession={ctrl.handleSplitSessionToPane}
             onNewSession={() => void ctrl.handleNewSession()}
             onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
@@ -294,7 +306,6 @@ export function App() {
           ) : (
             <>
               <PaneLayoutBar
-                preset={ctrl.paneLayout.preset}
                 paneCount={ctrl.paneLayout.panes.length}
                 activePaneIndex={Math.max(
                   0,
@@ -304,8 +315,7 @@ export function App() {
                 )}
                 sidebarOpen={ctrl.sidebarOpen}
                 onToggleSidebar={ctrl.toggleSidebar}
-                onSelectPreset={ctrl.handleSetLayoutPreset}
-                onSplitPane={() => ctrl.handleSplitPane()}
+                onOpenAuxPane={ctrl.handleOpenAuxPane}
                 onOpenPalette={() => ctrl.setPaletteOpen(true)}
               />
 
@@ -325,15 +335,12 @@ export function App() {
                 contextStatus={ctrl.contextStatus}
                 showContextAlert={showContextAlert}
                 compacting={ctrl.compacting}
-                sidebarOpen={ctrl.sidebarOpen}
                 composerInsert={ctrl.composerInsert}
                 recentDiffs={ctrl.recentDiffs}
                 onFocusPane={ctrl.handleFocusPane}
                 onClosePane={ctrl.handleClosePane}
                 onChangePaneContent={ctrl.handleChangePaneContent}
                 onResizeSplit={ctrl.handleResizePaneSplit}
-                onToggleSidebar={ctrl.toggleSidebar}
-                onOpenPalette={() => ctrl.setPaletteOpen(true)}
                 onAddWorkspace={(path) => void ctrl.handleAddWorkspace(path)}
                 onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
                 onRestartSessionInPane={(paneId) =>
@@ -353,6 +360,7 @@ export function App() {
                 onOpenStderr={() => ctrl.setStderrOpen(true)}
                 onDismissGlobalError={() => ctrl.setGlobalError(null)}
                 onOpenDiffInPane={ctrl.handleOpenDiffInPane}
+                onDropSession={ctrl.handleDropSessionToPane}
               />
 
               <StderrDrawer

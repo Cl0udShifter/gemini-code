@@ -691,7 +691,7 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Timeout ACP corrigido");
   });
 
-  it("supports multi-pane layouts (2x1, 3x1, 2x2), Ctrl+1..4 focus, diff pane open, and closing panes", async () => {
+  it("supports drag-and-drop session split, aux pane buttons (file/diff/preview), duplicate guard, and clean chrome", async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -699,30 +699,84 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       await new Promise((r) => setTimeout(r, 120));
     });
 
-    // Ensure seeded session with permission diff is selected
-    const seededBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Refactor stderr")
-    ) as HTMLButtonElement | undefined;
-    if (seededBtn) {
-      await act(async () => {
-        seededBtn.click();
-        await new Promise((r) => setTimeout(r, 120));
-      });
-    }
+    // Only one sidebar toggle button exists (in topbar) and composer has clean placeholder
+    const sidebarToggles = container.querySelectorAll(
+      'button[aria-label="Recolher sidebar"], button[aria-label="Abrir sidebar"]'
+    );
+    expect(sidebarToggles.length).toBe(1);
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
+    expect(textarea?.placeholder).toBe("Digite sua instrucao, / para comandos");
 
-    // Click "Abrir no painel" on the active permission diff -> opens 2x1 with a diff pane
-    const openDiffBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Abrir no painel")
+    // Topbar has file / diff / preview buttons (and no 1x1 / 2x1 / [+split] buttons)
+    const topbarGroup = container.querySelector(
+      'div[aria-label="Abrir painel auxiliar dividido"]'
+    );
+    expect(topbarGroup?.textContent).toContain("file");
+    expect(topbarGroup?.textContent).toContain("diff");
+    expect(topbarGroup?.textContent).toContain("preview");
+    expect(container.textContent).not.toContain("[+split]");
+
+    // Clicking "file" in topbar automatically splits to 2x1
+    const fileBtn = Array.from(topbarGroup?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "file"
     ) as HTMLButtonElement | undefined;
-    expect(openDiffBtn).toBeTruthy();
+    expect(fileBtn).toBeTruthy();
 
     await act(async () => {
-      openDiffBtn?.click();
+      fileBtn?.click();
       await new Promise((r) => setTimeout(r, 60));
     });
-
     expect(container.querySelectorAll("[data-pane-id]").length).toBe(2);
-    expect(container.querySelectorAll('[role="separator"][aria-orientation="vertical"]').length).toBe(1);
+
+    // Dragging an unopened session into the grid opens it as pane 3 and marks it non-draggable
+    const unopenedSessionRow = Array.from(
+      container.querySelectorAll('[data-session-open="false"]')
+    )[0] as HTMLElement | undefined;
+    expect(unopenedSessionRow).toBeTruthy();
+    const draggedConvId = unopenedSessionRow?.getAttribute("data-session-id") ?? "";
+    expect(draggedConvId).toBeTruthy();
+    expect(unopenedSessionRow?.getAttribute("draggable")).toBe("true");
+
+    const gridDropZone = container.querySelector("[data-pane-id]")?.parentElement
+      ?.parentElement as HTMLElement | null;
+    expect(gridDropZone).toBeTruthy();
+
+    await act(async () => {
+      const dropEvent = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+        dataTransfer: { getData: (t: string) => string; types: string[] };
+      };
+      Object.defineProperty(dropEvent, "dataTransfer", {
+        value: {
+          types: ["application/x-gemini-session"],
+          getData: () => draggedConvId,
+        },
+      });
+      gridDropZone?.dispatchEvent(dropEvent);
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    expect(container.querySelectorAll("[data-pane-id]").length).toBe(3);
+    const nowOpenRow = container.querySelector(
+      `[data-session-id="${draggedConvId}"]`
+    );
+    expect(nowOpenRow?.getAttribute("data-session-open")).toBe("true");
+    expect(nowOpenRow?.getAttribute("draggable")).toBe("false");
+
+    // Dropping the same session again must NOT create a duplicate pane
+    await act(async () => {
+      const dropEvent = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+        dataTransfer: { getData: (t: string) => string; types: string[] };
+      };
+      Object.defineProperty(dropEvent, "dataTransfer", {
+        value: {
+          types: ["application/x-gemini-session"],
+          getData: () => draggedConvId,
+        },
+      });
+      gridDropZone?.dispatchEvent(dropEvent);
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.querySelectorAll("[data-pane-id]").length).toBe(3);
 
     // Focus pane 1 via Ctrl+1
     await act(async () => {
@@ -731,32 +785,8 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       );
       await new Promise((r) => setTimeout(r, 30));
     });
-    const panesAfterFocus = container.querySelectorAll("[data-pane-id]");
-    expect(panesAfterFocus[0]?.getAttribute("data-pane-active")).toBe("true");
-
-    // Expand to 2x2 via layout bar
-    const btn2x2 = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "2x2"
-    ) as HTMLButtonElement | undefined;
-    expect(btn2x2).toBeTruthy();
-
-    await act(async () => {
-      btn2x2?.click();
-      await new Promise((r) => setTimeout(r, 80));
-    });
-    expect(container.querySelectorAll("[data-pane-id]").length).toBe(4);
     expect(
-      container.querySelectorAll('[role="separator"][aria-orientation="horizontal"]').length
-    ).toBe(1);
-
-    // Return to 1x1 cleanly
-    const btn1x1 = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "1x1"
-    ) as HTMLButtonElement | undefined;
-    await act(async () => {
-      btn1x1?.click();
-      await new Promise((r) => setTimeout(r, 40));
-    });
-    expect(container.querySelectorAll("[data-pane-id]").length).toBe(1);
+      container.querySelectorAll("[data-pane-id]")[0]?.getAttribute("data-pane-active")
+    ).toBe("true");
   });
 });

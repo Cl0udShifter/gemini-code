@@ -22,11 +22,7 @@ interface TranscriptViewProps {
   loadingHistory: boolean;
   resumedWithoutHistory: boolean;
   entries: TranscriptEntry[];
-  sidebarOpen: boolean;
   globalError: ErrorPayload | null;
-  compactHeader?: boolean;
-  onToggleSidebar: () => void;
-  onOpenPalette: () => void;
   onAddWorkspace: (path: string) => void;
   onRenameSession: (conversationId: string, title: string) => void;
   onRestartSession: () => void;
@@ -356,11 +352,7 @@ export function TranscriptView({
   loadingHistory,
   resumedWithoutHistory,
   entries,
-  sidebarOpen,
   globalError,
-  compactHeader = false,
-  onToggleSidebar,
-  onOpenPalette,
   onAddWorkspace,
   onRenameSession,
   onRestartSession,
@@ -440,17 +432,6 @@ export function TranscriptView({
           style={{ borderBottom: "1px solid var(--border-default)" }}
         >
           <div className="min-w-0 flex items-start gap-2.5">
-            {!compactHeader ? (
-              <button
-                type="button"
-                onClick={onToggleSidebar}
-                className="tui-btn tui-btn-ghost !h-[26px] !px-2 !text-[12px] shrink-0"
-                aria-label={sidebarOpen ? "Recolher sidebar" : "Abrir sidebar"}
-                title="Alternar sidebar (Ctrl+B)"
-              >
-                {sidebarOpen ? "[<]" : "[>]"}
-              </button>
-            ) : null}
             <div className="min-w-0">
               {workspace && session && editingHeaderTitle ? (
                 <form
@@ -503,16 +484,6 @@ export function TranscriptView({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {!compactHeader ? (
-              <button
-                type="button"
-                onClick={onOpenPalette}
-                className="tui-btn tui-btn-ghost !h-[24px] !px-2 !text-[11.5px]"
-                title="Abrir Command Palette (Ctrl+K)"
-              >
-                <span className="tui-kbd">Ctrl+K</span>
-              </button>
-            ) : null}
             <span
               className={`text-[12px] font-medium ${badge.pulse ? "tui-pulse" : ""}`}
               style={{ color: badge.color }}

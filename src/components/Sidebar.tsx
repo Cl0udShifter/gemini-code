@@ -16,13 +16,13 @@ interface SidebarProps {
   activeWorkspace: Workspace | null;
   sessions: SessionSummary[];
   activeSession: SessionState | null;
+  openConversationIds: ReadonlySet<string>;
   hasPendingPermission: boolean;
   activeView: MainView;
   onSelectWorkspace: (ws: Workspace) => void;
   onAddWorkspace: (path: string, label?: string) => Promise<Workspace | null>;
   onRemoveWorkspace: (workspaceId: string) => void;
   onSelectSession: (summary: SessionSummary) => void;
-  onSplitSession?: (summary: SessionSummary) => void;
   onNewSession: () => void;
   onPinSession: (conversationId: string, pinned: boolean) => void;
   onRenameSession: (conversationId: string, title: string) => void;
@@ -50,13 +50,13 @@ export function Sidebar({
   activeWorkspace,
   sessions,
   activeSession,
+  openConversationIds,
   hasPendingPermission,
   activeView,
   onSelectWorkspace,
   onAddWorkspace,
   onRemoveWorkspace,
   onSelectSession,
-  onSplitSession,
   onNewSession,
   onPinSession,
   onRenameSession,
@@ -136,17 +136,25 @@ export function Sidebar({
   };
 
   const renderSessionRow = (summary: SessionSummary) => {
+    const isOpenInPane = openConversationIds.has(summary.conversationId);
     const isActive =
       activeView === "session" &&
-      activeSession?.conversationId === summary.conversationId;
+      (activeSession?.conversationId === summary.conversationId || isOpenInPane);
     const isEditing = editingSessionId === summary.conversationId;
     const isConfirmingDelete = confirmDeleteId === summary.conversationId;
+    const canDrag = !isOpenInPane && !isEditing && !isConfirmingDelete;
     const statusTag =
-      isActive && hasPendingPermission
+      isActive &&
+      activeSession?.conversationId === summary.conversationId &&
+      hasPendingPermission
         ? { text: "perm", color: "var(--accent-amber)" }
-        : isActive && activeSession?.status === "running"
+        : isActive &&
+            activeSession?.conversationId === summary.conversationId &&
+            activeSession?.status === "running"
           ? { text: "run", color: "var(--accent-amber)" }
-          : isActive && activeSession?.status === "error"
+          : isActive &&
+              activeSession?.conversationId === summary.conversationId &&
+              activeSession?.status === "error"
             ? { text: "err", color: "var(--status-danger)" }
             : null;
 
@@ -186,6 +194,21 @@ export function Sidebar({
     return (
       <div
         key={summary.conversationId}
+        draggable={canDrag}
+        data-session-id={summary.conversationId}
+        data-session-open={isOpenInPane ? "true" : "false"}
+        onDragStart={(e) => {
+          if (!canDrag) {
+            e.preventDefault();
+            return;
+          }
+          e.dataTransfer.setData(
+            "application/x-gemini-session",
+            summary.conversationId
+          );
+          e.dataTransfer.setData("text/plain", summary.conversationId);
+          e.dataTransfer.effectAllowed = "copy";
+        }}
         className="group w-full px-2 py-2 rounded-[3px] transition-colors"
         style={{
           backgroundColor: isActive ? "var(--bg-input)" : "transparent",
@@ -193,8 +216,14 @@ export function Sidebar({
             ? "2px solid var(--accent-amber)"
             : "2px solid transparent",
           color: isActive ? "var(--fg-primary)" : "var(--fg-muted)",
+          cursor: canDrag ? "grab" : undefined,
           fontFamily: "var(--font-tui)",
         }}
+        title={
+          isOpenInPane
+            ? `${summary.title} (aberta na tela principal)`
+            : `${summary.title} (arraste para dividir a tela ou duplo clique para renomear)`
+        }
       >
         <div className="flex items-center justify-between gap-1.5 text-[12.5px]">
           <button
@@ -242,21 +271,6 @@ export function Sidebar({
             </div>
           ) : (
             <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity text-[11px]">
-              {onSplitSession ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSplitSession(summary);
-                    onCloseMobile();
-                  }}
-                  className="bg-transparent border-0 p-0 cursor-pointer hover:text-[#E59A63]"
-                  style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-tui)" }}
-                  title="Abrir sessao em painel ao lado"
-                  aria-label={`Abrir sessao ${summary.title} em painel ao lado`}
-                >
-                  [|]
-                </button>
-              ) : null}
               <button
                 type="button"
                 onClick={() => onPinSession(summary.conversationId, !summary.pinned)}

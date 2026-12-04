@@ -102,7 +102,7 @@ export function ComposerBar({
       ? "Responda a permissao acima (Y/N) ou escreva uma mensagem..."
       : isRunning
         ? "Enviar steering message para o turno ativo..."
-        : "Digite sua instrucao ou / para comandos (Enter envia, Shift+Enter quebra linha)...";
+        : "Digite sua instrucao, / para comandos";
 
   return (
     <div

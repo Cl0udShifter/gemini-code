@@ -1571,6 +1571,22 @@ export function useAppController() {
 
   const handleSplitSessionToPane = useCallback(
     (summary: SessionSummary) => {
+      // Prevent opening the same conversation in more than one pane
+      const curr = paneLayoutRef.current;
+      const existingPane = curr.panes.find((p) => {
+        if (p.content.kind !== "chat") return false;
+        const paneConv =
+          p.id === curr.activePaneId
+            ? (session?.conversationId ?? p.content.conversationId)
+            : (paneSessionsRef.current[p.id]?.conversationId ??
+              p.content.conversationId);
+        return paneConv === summary.conversationId;
+      });
+      if (existingPane) {
+        handleFocusPane(existingPane.id);
+        return;
+      }
+
       const ws =
         workspaces.find((w) => w.id === summary.workspaceId) ?? activeWorkspace;
       if (!ws) return;
@@ -1580,7 +1596,31 @@ export function useAppController() {
         conversationId: summary.conversationId,
       });
     },
-    [activeWorkspace, handleSplitPane, workspaces]
+    [activeWorkspace, handleFocusPane, handleSplitPane, session?.conversationId, workspaces]
+  );
+
+  const handleDropSessionToPane = useCallback(
+    (conversationId: string) => {
+      const summary = sessions.find((s) => s.conversationId === conversationId);
+      if (summary) {
+        handleSplitSessionToPane(summary);
+      }
+    },
+    [handleSplitSessionToPane, sessions]
+  );
+
+  const handleOpenAuxPane = useCallback(
+    (kind: "file" | "diff" | "preview") => {
+      const wsPath = activeWorkspace?.path ?? null;
+      if (kind === "file") {
+        handleSplitPane({ kind: "file", workspacePath: wsPath, filePath: "", line: null });
+      } else if (kind === "diff") {
+        handleSplitPane({ kind: "diff", workspacePath: wsPath, filePath: "", title: null });
+      } else {
+        handleSplitPane({ kind: "preview", workspacePath: wsPath, filePath: "", title: null });
+      }
+    },
+    [activeWorkspace?.path, handleSplitPane]
   );
 
   const handleOpenDiffInPane = useCallback(
@@ -1774,6 +1814,8 @@ export function useAppController() {
     handleChangePaneContent,
     handleResizePaneSplit,
     handleSplitSessionToPane,
+    handleDropSessionToPane,
+    handleOpenAuxPane,
     handleOpenDiffInPane,
     handleSendPromptInPane,
     handleCancelTurnInPane,

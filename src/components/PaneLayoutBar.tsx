@@ -1,32 +1,24 @@
-import type { LayoutPreset } from "../lib/ipc";
-import { LAYOUT_PRESETS } from "../state/paneLayout";
-
 interface PaneLayoutBarProps {
-  preset: LayoutPreset;
   paneCount: number;
   activePaneIndex: number;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  onSelectPreset: (preset: LayoutPreset) => void;
-  onSplitPane: () => void;
+  onOpenAuxPane: (kind: "file" | "diff" | "preview") => void;
   onOpenPalette: () => void;
 }
 
-const PRESET_LABELS: Record<LayoutPreset, string> = {
-  "1x1": "1x1",
-  "2x1": "2x1",
-  "3x1": "3 col",
-  "2x2": "2x2",
-};
+const AUX_PANE_BUTTONS: Array<{ kind: "file" | "diff" | "preview"; label: string; title: string }> = [
+  { kind: "file", label: "file", title: "Dividir tela com painel de arquivo" },
+  { kind: "diff", label: "diff", title: "Dividir tela com painel de diff" },
+  { kind: "preview", label: "preview", title: "Dividir tela com painel de preview" },
+];
 
 export function PaneLayoutBar({
-  preset,
   paneCount,
   activePaneIndex,
   sidebarOpen,
   onToggleSidebar,
-  onSelectPreset,
-  onSplitPane,
+  onOpenAuxPane,
   onOpenPalette,
 }: PaneLayoutBarProps) {
   return (
@@ -67,41 +59,26 @@ export function PaneLayoutBar({
             border: "1px solid var(--border-default)",
           }}
           role="group"
-          aria-label="Selecionar layout multi-painel"
+          aria-label="Abrir painel auxiliar dividido"
         >
-          {LAYOUT_PRESETS.map((p) => {
-            const active = preset === p;
-            return (
-              <button
-                key={p}
-                type="button"
-                onClick={() => onSelectPreset(p)}
-                aria-pressed={active}
-                title={`Layout ${PRESET_LABELS[p]}`}
-                className="px-1.5 py-0.5 rounded-[2px] text-[11px] leading-none cursor-pointer"
-                style={{
-                  backgroundColor: active ? "var(--accent-amber)" : "transparent",
-                  color: active ? "var(--fg-inverse)" : "var(--fg-muted)",
-                  border: "none",
-                  fontFamily: "var(--font-tui)",
-                  fontWeight: active ? 600 : 400,
-                }}
-              >
-                {PRESET_LABELS[p]}
-              </button>
-            );
-          })}
+          {AUX_PANE_BUTTONS.map((btn) => (
+            <button
+              key={btn.kind}
+              type="button"
+              onClick={() => onOpenAuxPane(btn.kind)}
+              title={btn.title}
+              className="px-2 py-0.5 rounded-[2px] text-[11px] leading-none cursor-pointer hover:text-[#F5F2EE] hover:bg-[#2A2624]"
+              style={{
+                backgroundColor: "transparent",
+                color: "var(--fg-secondary)",
+                border: "none",
+                fontFamily: "var(--font-tui)",
+              }}
+            >
+              {btn.label}
+            </button>
+          ))}
         </div>
-
-        <button
-          type="button"
-          onClick={onSplitPane}
-          className="tui-btn tui-btn-ghost !h-[22px] !px-1.5 !text-[11px]"
-          title="Dividir painel (Ctrl+\)"
-          aria-label="Dividir painel"
-        >
-          [+split]
-        </button>
 
         <button
           type="button"
