@@ -17,8 +17,10 @@ use crate::agy::protocol::{
     build_cancel_notification, build_initialize_request, build_permission_response,
     build_prompt_request, build_session_load_request, build_session_new_request,
     build_set_config_option_request, build_set_effort_request, build_set_mode_request,
-    extract_context_snapshot, extract_token_usage, parse_acp_line, parse_permission_request,
-    translate_session_update, AcpInbound, ParsedPermissionRequest, ReplayAccumulator,
+    extract_context_snapshot, extract_session_title_from_response,
+    extract_session_title_from_update, extract_token_usage, parse_acp_line,
+    parse_permission_request, translate_session_update, AcpInbound, ParsedPermissionRequest,
+    ReplayAccumulator,
 };
 #[cfg(windows)]
 use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
@@ -46,9 +48,10 @@ type AcpChild = HiddenChildHandle;
 #[cfg(not(windows))]
 type AcpChild = Child;
 use crate::core::{
-    now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem, PermissionDecision,
-    SessionContextStatus, SessionErrorEvent, SessionHistoryEvent, SessionState, SessionStatus,
-    StderrLineEvent, TokenUsage, TurnCompleteEvent, TurnCompleteStatus, UsageUpdateEvent,
+    derive_session_title, now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
+    PermissionDecision, SessionContextStatus, SessionErrorEvent, SessionHistoryEvent, SessionState,
+    SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent, TokenUsage, TurnCompleteEvent,
+    TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::storage::AppStore;
@@ -303,7 +306,12 @@ impl SessionManager {
             loading_replays: Mutex::new(HashMap::new()),
         });
 
-        spawn_stdout_reader_with_pipe(Arc::clone(&worker), stdout, Arc::clone(&self.sink));
+        spawn_stdout_reader_with_pipe(
+            Arc::clone(&worker),
+            stdout,
+            Arc::clone(&self.sink),
+            Arc::clone(&self.store),
+        );
         spawn_stderr_reader(Arc::clone(&worker), stderr, Arc::clone(&self.sink));
 
         let init_id = worker.alloc_id();
@@ -483,12 +491,47 @@ impl SessionManager {
         let initial_ctx = active.snapshot_context().await;
         self.sink.emit(CoreEvent::ContextUpdate(initial_ctx));
         let history_items = active.snapshot_history().await;
+        let auto_title = extract_session_title_from_response(&sess_res).or_else(|| {
+            history_items.iter().find_map(|item| match item {
+                HistoryItem::User { text } => derive_session_title(text),
+                _ => None,
+            })
+        });
+        if let Some(candidate) = auto_title {
+            self.maybe_assign_auto_title(
+                &initial_state.session_id,
+                &initial_state.conversation_id,
+                ws_id.as_deref(),
+                &candidate,
+            );
+        }
         self.sink.emit(CoreEvent::SessionHistory(SessionHistoryEvent {
             session_id: initial_state.session_id.clone(),
             conversation_id: initial_state.conversation_id.clone(),
             items: history_items,
         }));
         Ok(initial_state)
+    }
+
+    fn maybe_assign_auto_title(
+        &self,
+        session_id: &str,
+        conversation_id: &str,
+        workspace_id: Option<&str>,
+        candidate: &str,
+    ) {
+        if let Ok(Some(saved_title)) =
+            self.store
+                .set_auto_session_title_if_absent(conversation_id, workspace_id, candidate)
+        {
+            self.sink
+                .emit(CoreEvent::SessionTitleUpdated(SessionTitleUpdatedEvent {
+                    session_id: session_id.to_string(),
+                    conversation_id: conversation_id.to_string(),
+                    title: saved_title,
+                    auto_generated: true,
+                }));
+        }
     }
 
     pub async fn send_prompt(
@@ -506,6 +549,26 @@ impl SessionManager {
 
         let session = self.get_session(session_id).await?;
         session.history.lock().await.push_user_message(text.clone());
+
+        let title_candidate = derive_session_title(&text).or_else(|| {
+            attachments.first().and_then(|p| {
+                Path::new(p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(derive_session_title)
+            })
+        });
+        if let Some(candidate) = title_candidate {
+            let ws_path = session.state.read().await.workspace_path.clone();
+            let ws_id = self.store.find_workspace_id_by_path(&ws_path).ok().flatten();
+            self.maybe_assign_auto_title(
+                &session.session_id,
+                &session.acp_session_id,
+                ws_id.as_deref(),
+                &candidate,
+            );
+        }
+
         let turn_id = Uuid::new_v4().to_string();
         *session.active_turn_id.write().await = Some(turn_id.clone());
 
@@ -846,6 +909,7 @@ fn spawn_stdout_reader_with_pipe(
     worker: Arc<AcpWorker>,
     stdout: AcpStdout,
     sink: Arc<dyn EventSink>,
+    store: Arc<AppStore>,
 ) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
@@ -892,6 +956,26 @@ fn spawn_stdout_reader_with_pipe(
                         } else if let Some(session) = resolve_target_session(&worker, &params).await
                         {
                             session.history.lock().await.ingest_live_update(&params);
+                            if let Some(acp_title) = extract_session_title_from_update(&params) {
+                                let ws_path = session.state.read().await.workspace_path.clone();
+                                let ws_id = store.find_workspace_id_by_path(&ws_path).ok().flatten();
+                                if let Ok(Some(saved_title)) = store
+                                    .set_auto_session_title_if_absent(
+                                        &session.acp_session_id,
+                                        ws_id.as_deref(),
+                                        &acp_title,
+                                    )
+                                {
+                                    sink.emit(CoreEvent::SessionTitleUpdated(
+                                        SessionTitleUpdatedEvent {
+                                            session_id: session.session_id.clone(),
+                                            conversation_id: session.acp_session_id.clone(),
+                                            title: saved_title,
+                                            auto_generated: true,
+                                        },
+                                    ));
+                                }
+                            }
                             let turn_id = session
                                 .active_turn_id
                                 .read()

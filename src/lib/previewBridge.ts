@@ -16,6 +16,7 @@ import type {
   SessionHistoryEvent,
   SessionState,
   SessionSummary,
+  SessionTitleUpdatedEvent,
   StderrLineEvent,
   TextDeltaEvent,
   ToolUpdateEvent,
@@ -38,6 +39,7 @@ export interface CoreEventHandlers {
   onSessionError?: (payload: SessionErrorEvent) => void;
   onContextUpdate?: (payload: SessionContextStatus) => void;
   onSessionHistory?: (payload: SessionHistoryEvent) => void;
+  onSessionTitleUpdated?: (payload: SessionTitleUpdatedEvent) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();

@@ -13,6 +13,7 @@ pub const EVENT_STDERR_LINE: &str = "agy://stderr-line";
 pub const EVENT_SESSION_ERROR: &str = "agy://session-error";
 pub const EVENT_CONTEXT_UPDATE: &str = "agy://context-update";
 pub const EVENT_SESSION_HISTORY: &str = "agy://session-history";
+pub const EVENT_SESSION_TITLE_UPDATED: &str = "agy://session-title-updated";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -569,6 +570,96 @@ pub struct SessionHistoryEvent {
     pub items: Vec<HistoryItem>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTitleUpdatedEvent {
+    pub session_id: String,
+    pub conversation_id: String,
+    pub title: String,
+    pub auto_generated: bool,
+}
+
+pub const MAX_AUTO_TITLE_CHARS: usize = 60;
+
+/// Derives a clean, human-readable session title from a user's first prompt.
+/// Returns `None` for empty inputs or bare slash commands without arguments.
+pub fn derive_session_title(raw_text: &str) -> Option<String> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Strip a leading slash command (e.g. `/plan refactor auth` -> `refactor auth`).
+    // A bare slash command like `/compact` does not produce a session title.
+    let without_slash = if trimmed.starts_with('/') {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let _cmd = parts.next();
+        parts.next().map(str::trim).filter(|s| !s.is_empty())?
+    } else {
+        trimmed
+    };
+
+    // Prefer the first non-empty, non-fence line so multi-paragraph prompts stay concise.
+    let first_line = without_slash
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .unwrap_or(without_slash);
+
+    let stripped = first_line
+        .trim_start_matches(['#', '>', '-', '*', '`'])
+        .trim();
+
+    let collapsed = collapse_whitespace(&stripped.replace('`', ""));
+    if collapsed.is_empty() {
+        return None;
+    }
+
+    let truncated = truncate_word_boundary(&collapsed, MAX_AUTO_TITLE_CHARS);
+    Some(capitalize_first(&truncated))
+}
+
+/// Validates and normalizes a session title reported by `agy acp`,
+/// rejecting blanks and bare UUID strings.
+pub fn sanitize_acp_title(raw: &str) -> Option<String> {
+    let collapsed = collapse_whitespace(raw);
+    if collapsed.is_empty() || uuid::Uuid::parse_str(&collapsed).is_ok() {
+        return None;
+    }
+    Some(truncate_word_boundary(&collapsed, 80))
+}
+
+fn collapse_whitespace(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_word_boundary(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    let budget = max_chars.saturating_sub(3);
+    let prefix: String = s.chars().take(budget).collect();
+    let trimmed = match prefix.rfind(' ') {
+        Some(idx) if idx >= budget / 2 => prefix[..idx].trim_end(),
+        _ => prefix.trim_end(),
+    };
+    format!("{trimmed}...")
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if first.is_lowercase() {
+        let mut out = first.to_uppercase().to_string();
+        out.push_str(chars.as_str());
+        out
+    } else {
+        s.to_string()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     SessionState(SessionState),
@@ -581,6 +672,7 @@ pub enum CoreEvent {
     SessionError(SessionErrorEvent),
     ContextUpdate(SessionContextStatus),
     SessionHistory(SessionHistoryEvent),
+    SessionTitleUpdated(SessionTitleUpdatedEvent),
 }
 
 pub fn now_unix_ms() -> i64 {
@@ -744,5 +836,35 @@ mod tests {
             ..prefs
         };
         assert!(build_desktop_notification(&long_turn, &no_turn, true).is_none());
+    }
+
+    #[test]
+    fn derives_clean_session_titles_from_prompts_and_acp_titles() {
+        assert_eq!(derive_session_title("   "), None);
+        assert_eq!(derive_session_title("/compact"), None);
+        assert_eq!(
+            derive_session_title("/plan refatorar autenticacao do backend"),
+            Some("Refatorar autenticacao do backend".to_string())
+        );
+        assert_eq!(
+            derive_session_title("## corrigir `bug` no parser\nsegunda linha detalhada"),
+            Some("Corrigir bug no parser".to_string())
+        );
+
+        let long_prompt =
+            "implementar sistema completo de cache local para sessoes antigas no desktop windows";
+        let derived = derive_session_title(long_prompt).expect("derived title");
+        assert!(derived.chars().count() <= MAX_AUTO_TITLE_CHARS);
+        assert!(derived.ends_with("..."));
+        assert!(derived.starts_with("Implementar "));
+
+        assert_eq!(
+            sanitize_acp_title("8c9fcd7c-18b1-4f97-9c2d-97553b01c7f3"),
+            None
+        );
+        assert_eq!(
+            sanitize_acp_title("  Fix   Windows toast AUMID  "),
+            Some("Fix Windows toast AUMID".to_string())
+        );
     }
 }

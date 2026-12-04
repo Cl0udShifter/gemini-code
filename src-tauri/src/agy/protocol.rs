@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use crate::core::{
-    AccountQuotaSnapshot, AgentOption, CoreEvent, EffortLevel, ExecutionMode, FileDiff,
-    HistoryItem, McpServerInfo, ModelOption, PermissionDecision, PermissionRequest, PluginInfo,
-    QuotaBucket, QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus,
-    ToolUpdateEvent, UsageUpdateEvent,
+    sanitize_acp_title, AccountQuotaSnapshot, AgentOption, CoreEvent, EffortLevel, ExecutionMode,
+    FileDiff, HistoryItem, McpServerInfo, ModelOption, PermissionDecision, PermissionRequest,
+    PluginInfo, QuotaBucket, QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState,
+    ToolCallStatus, ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -568,6 +568,36 @@ pub fn extract_token_usage(value: &Value) -> Option<TokenUsage> {
         cache_read_tokens,
         total_tokens,
     })
+}
+
+/// Extracts a human-readable session title from a `session/new` or `session/load` RPC response.
+pub fn extract_session_title_from_response(value: &Value) -> Option<String> {
+    let raw = value
+        .get("title")
+        .or_else(|| value.get("sessionTitle"))
+        .and_then(Value::as_str)?;
+    sanitize_acp_title(raw)
+}
+
+/// Extracts a human-readable session title from an ACP `session/update` notification
+/// (such as `session_info_update`), ignoring unrelated updates like `tool_call`.
+pub fn extract_session_title_from_update(params: &Value) -> Option<String> {
+    let update = params.get("update").unwrap_or(params);
+    let kind = update
+        .get("sessionUpdate")
+        .or_else(|| update.get("type"))
+        .and_then(Value::as_str)?;
+    if !matches!(
+        kind,
+        "session_info_update" | "session_title_update" | "title_update"
+    ) {
+        return None;
+    }
+    let raw = update
+        .get("title")
+        .or_else(|| update.get("sessionTitle"))
+        .and_then(Value::as_str)?;
+    sanitize_acp_title(raw)
 }
 
 /// Extracts `(used_tokens, optional_max_tokens)` representing the active context window fill
@@ -1353,5 +1383,42 @@ Installed plugins:
                 text: "Criei a pasta teste.".to_string()
             }
         );
+    }
+
+    #[test]
+    fn extracts_acp_session_titles_and_ignores_tool_titles() {
+        let resp = json!({
+            "sessionId": "8c9fcd7c-18b1-4f97-9c2d-97553b01c7f3",
+            "title": "Fix desktop notification AUMID"
+        });
+        assert_eq!(
+            extract_session_title_from_response(&resp),
+            Some("Fix desktop notification AUMID".to_string())
+        );
+
+        let uuid_resp = json!({ "title": "8c9fcd7c-18b1-4f97-9c2d-97553b01c7f3" });
+        assert_eq!(extract_session_title_from_response(&uuid_resp), None);
+
+        let info_update = json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "session_info_update",
+                "title": "Refactor SQLite store"
+            }
+        });
+        assert_eq!(
+            extract_session_title_from_update(&info_update),
+            Some("Refactor SQLite store".to_string())
+        );
+
+        let tool_update = json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c1",
+                "title": "Run cargo test"
+            }
+        });
+        assert_eq!(extract_session_title_from_update(&tool_update), None);
     }
 }

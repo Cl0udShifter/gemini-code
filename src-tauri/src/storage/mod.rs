@@ -300,6 +300,53 @@ impl AppStore {
         Ok(())
     }
 
+    /// Sets `custom_title` for a conversation only if it does not already have one.
+    /// Returns `Ok(Some(title))` when the title was newly assigned, or `Ok(None)` if
+    /// an existing title (manual or previously auto-generated) was preserved.
+    pub fn set_auto_session_title_if_absent(
+        &self,
+        conversation_id: &str,
+        workspace_id: Option<&str>,
+        title: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conv_id = conversation_id.trim();
+        let clean_title = title.trim();
+        if conv_id.is_empty() || clean_title.is_empty() {
+            return Ok(None);
+        }
+
+        let now = now_unix_ms();
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let existing: Option<Option<String>> = conn
+            .query_row(
+                "SELECT custom_title FROM session_metadata WHERE conversation_id = ?1",
+                params![conv_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(Some(existing_title)) = existing {
+            if !existing_title.trim().is_empty() {
+                return Ok(None);
+            }
+        }
+
+        conn.execute(
+            "INSERT INTO session_metadata (
+                conversation_id, workspace_id, custom_title, pinned,
+                total_input_tokens, total_output_tokens, total_thinking_tokens, total_cache_read_tokens,
+                updated_at
+             ) VALUES (?1, ?2, ?3, 0, 0, 0, 0, 0, ?4)
+             ON CONFLICT(conversation_id) DO UPDATE SET
+                workspace_id = COALESCE(session_metadata.workspace_id, excluded.workspace_id),
+                custom_title = COALESCE(NULLIF(TRIM(session_metadata.custom_title), ''), excluded.custom_title),
+                updated_at = excluded.updated_at",
+            params![conv_id, workspace_id, clean_title, now],
+        )?;
+
+        Ok(Some(clean_title.to_string()))
+    }
+
     pub fn list_session_metadata(
         &self,
         workspace_id: Option<&str>,
@@ -845,5 +892,36 @@ mod tests {
         let saved = store.set_notification_preferences(&custom).unwrap();
         assert_eq!(saved, custom);
         assert_eq!(store.get_notification_preferences().unwrap(), custom);
+    }
+
+    #[test]
+    fn sets_auto_session_title_only_when_absent_and_preserves_manual_renames() {
+        let store = AppStore::open_in_memory().unwrap();
+        let conv = "conv-auto-title";
+
+        // Initially absent -> assigns auto title
+        let first = store
+            .set_auto_session_title_if_absent(conv, None, "Corrigir bug no parser")
+            .unwrap();
+        assert_eq!(first.as_deref(), Some("Corrigir bug no parser"));
+
+        // Second auto-title attempt must not overwrite existing title
+        let second = store
+            .set_auto_session_title_if_absent(conv, None, "Outro titulo")
+            .unwrap();
+        assert_eq!(second, None);
+
+        // Manual rename overrides auto title
+        let renamed = store.rename_session(conv, "Meu titulo manual").unwrap();
+        assert_eq!(renamed.title, "Meu titulo manual");
+
+        // Subsequent auto-title attempt must preserve manual title
+        let third = store
+            .set_auto_session_title_if_absent(conv, None, "Nao sobrescrever")
+            .unwrap();
+        assert_eq!(third, None);
+
+        let list = store.list_session_metadata(None).unwrap();
+        assert_eq!(list[0].title, "Meu titulo manual");
     }
 }
