@@ -12,10 +12,10 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
-    build_desktop_notification, CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_PERMISSION_REQUEST,
-    EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY, EVENT_SESSION_STATE, EVENT_SESSION_TITLE_UPDATED,
-    EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE,
-    EVENT_USAGE_UPDATE,
+    build_desktop_notification, CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_FILES_CHANGED,
+    EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY, EVENT_SESSION_STATE,
+    EVENT_SESSION_TITLE_UPDATED, EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE,
+    EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
@@ -88,6 +88,9 @@ impl EventSink for TauriEventSink {
             CoreEvent::SessionTitleUpdated(p) => {
                 let _ = self.app.emit(EVENT_SESSION_TITLE_UPDATED, p);
             }
+            CoreEvent::FilesChanged(p) => {
+                let _ = self.app.emit(EVENT_FILES_CHANGED, p);
+            }
         }
     }
 }
@@ -149,6 +152,7 @@ pub fn run() {
             commands::get_model_usage_overview,
             commands::get_session_context,
             commands::get_session_history,
+            commands::get_session_changed_files,
             commands::compact_session,
             commands::get_notification_preferences,
             commands::set_notification_preferences,

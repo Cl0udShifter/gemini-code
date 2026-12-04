@@ -11,8 +11,8 @@ use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
     EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
     MultiPaneLayout, NotificationPreferences, PermissionDecision, PluginInfo,
-    SessionContextStatus, SessionState, SessionSummary, TokenUsage, Workspace, WorkspaceDirEntry,
-    WorkspaceFileContent, WorkspaceFileMatch,
+    SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, TokenUsage,
+    Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::notifications;
@@ -404,6 +404,14 @@ pub async fn get_session_history(
     session_id: String,
 ) -> Result<Vec<HistoryItem>, AppError> {
     manager.get_session_history(&session_id).await
+}
+
+#[tauri::command]
+pub async fn get_session_changed_files(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<SessionFilesChangedEvent, AppError> {
+    manager.get_session_changed_files(&session_id).await
 }
 
 #[tauri::command]

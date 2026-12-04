@@ -19,8 +19,8 @@ use crate::agy::protocol::{
     build_set_config_option_request, build_set_effort_request, build_set_mode_request,
     extract_context_snapshot, extract_session_title_from_response,
     extract_session_title_from_update, extract_token_usage, parse_acp_line,
-    parse_permission_request, translate_session_update, AcpInbound, ParsedPermissionRequest,
-    ReplayAccumulator,
+    parse_permission_request, translate_session_update, AcpInbound, ChangedFilesTracker,
+    ParsedPermissionRequest, ReplayAccumulator,
 };
 #[cfg(windows)]
 use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
@@ -49,9 +49,9 @@ type AcpChild = HiddenChildHandle;
 type AcpChild = Child;
 use crate::core::{
     derive_session_title, now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
-    PermissionDecision, SessionContextStatus, SessionErrorEvent, SessionHistoryEvent, SessionState,
-    SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent, TurnCompleteEvent,
-    TurnCompleteStatus, UsageUpdateEvent,
+    PermissionDecision, SessionContextStatus, SessionErrorEvent, SessionFilesChangedEvent,
+    SessionHistoryEvent, SessionState, SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent,
+    TurnCompleteEvent, TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::storage::AppStore;
@@ -77,6 +77,11 @@ pub struct UpdateSessionOptionsInput {
     pub mode: Option<ExecutionMode>,
 }
 
+type ReplayLoadTarget = (
+    Arc<Mutex<ReplayAccumulator>>,
+    Arc<Mutex<ChangedFilesTracker>>,
+);
+
 /// Persistent hidden `agy acp --stdio` worker shared across sessions in the same workspace.
 struct AcpWorker {
     workspace_key: String,
@@ -88,7 +93,7 @@ struct AcpWorker {
     /// Maps ACP `sessionId` -> logical `ActiveSession` so updates and permissions route cleanly.
     sessions_by_acp_id: RwLock<HashMap<String, Arc<ActiveSession>>>,
     /// Captures replayed `session/update` notifications while `session/load` is in flight.
-    loading_replays: Mutex<HashMap<String, Arc<Mutex<ReplayAccumulator>>>>,
+    loading_replays: Mutex<HashMap<String, ReplayLoadTarget>>,
 }
 
 impl AcpWorker {
@@ -180,6 +185,7 @@ struct ActiveSession {
     state: RwLock<SessionState>,
     context: RwLock<ContextMetrics>,
     history: Arc<Mutex<ReplayAccumulator>>,
+    changed_files: Arc<Mutex<ChangedFilesTracker>>,
     active_turn_id: RwLock<Option<String>>,
     pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
 }
@@ -187,6 +193,10 @@ struct ActiveSession {
 impl ActiveSession {
     async fn snapshot_history(&self) -> Vec<HistoryItem> {
         self.history.lock().await.snapshot()
+    }
+
+    async fn snapshot_changed_files(&self) -> SessionFilesChangedEvent {
+        self.changed_files.lock().await.snapshot(&self.session_id)
     }
 
     async fn snapshot_context(&self) -> SessionContextStatus {
@@ -365,6 +375,8 @@ impl SessionManager {
                     conversation_id: st.conversation_id.clone(),
                     items: history_items,
                 }));
+                let files_ev = active.snapshot_changed_files().await;
+                self.sink.emit(CoreEvent::FilesChanged(files_ev));
                 return Ok(st);
             }
         }
@@ -379,14 +391,14 @@ impl SessionManager {
             .map(ToOwned::to_owned);
 
         let history = Arc::new(Mutex::new(ReplayAccumulator::new()));
+        let changed_files = Arc::new(Mutex::new(ChangedFilesTracker::new()));
         let sess_rpc_id = worker.alloc_id();
         let sess_req = match requested_conv_id.as_deref() {
             Some(conv_id) => {
-                worker
-                    .loading_replays
-                    .lock()
-                    .await
-                    .insert(conv_id.to_string(), Arc::clone(&history));
+                worker.loading_replays.lock().await.insert(
+                    conv_id.to_string(),
+                    (Arc::clone(&history), Arc::clone(&changed_files)),
+                );
                 build_session_load_request(sess_rpc_id, conv_id, ws_path)
             }
             None => build_session_new_request(sess_rpc_id, ws_path),
@@ -432,6 +444,7 @@ impl SessionManager {
             state: RwLock::new(initial_state.clone()),
             context: RwLock::new(ContextMetrics::default()),
             history,
+            changed_files,
             active_turn_id: RwLock::new(None),
             pending_permissions: Mutex::new(HashMap::new()),
         });
@@ -517,6 +530,8 @@ impl SessionManager {
             conversation_id: initial_state.conversation_id.clone(),
             items: history_items,
         }));
+        let files_ev = active.snapshot_changed_files().await;
+        self.sink.emit(CoreEvent::FilesChanged(files_ev));
         Ok(initial_state)
     }
 
@@ -793,6 +808,14 @@ impl SessionManager {
         Ok(session.snapshot_history().await)
     }
 
+    pub async fn get_session_changed_files(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionFilesChangedEvent, AppError> {
+        let session = self.get_session(session_id).await?;
+        Ok(session.snapshot_changed_files().await)
+    }
+
     pub async fn list_active_sessions(&self) -> Vec<SessionState> {
         let active: Vec<Arc<ActiveSession>> =
             self.sessions.read().await.values().cloned().collect();
@@ -978,11 +1001,16 @@ fn spawn_stdout_reader_with_pipe(
                                 None
                             }
                         };
-                        if let Some(replay) = replay_target {
+                        if let Some((replay, replay_files)) = replay_target {
                             replay.lock().await.ingest_replay_update(&params);
+                            replay_files.lock().await.ingest_update(&params);
                         } else if let Some(session) = resolve_target_session(&worker, &params).await
                         {
                             session.history.lock().await.ingest_live_update(&params);
+                            if session.changed_files.lock().await.ingest_update(&params) {
+                                let files_ev = session.snapshot_changed_files().await;
+                                sink.emit(CoreEvent::FilesChanged(files_ev));
+                            }
                             if let Some(acp_title) = extract_session_title_from_update(&params) {
                                 let ws_path = session.state.read().await.workspace_path.clone();
                                 let ws_id = store.find_workspace_id_by_path(&ws_path).ok().flatten();
@@ -1157,6 +1185,12 @@ mod tests {
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
 
         let err = mgr.get_session_history("missing-session").await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr
+            .get_session_changed_files("missing-session")
+            .await
+            .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
 
         assert!(mgr.list_active_sessions().await.is_empty());

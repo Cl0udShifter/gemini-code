@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use crate::core::{
-    sanitize_acp_title, AccountQuotaSnapshot, AgentOption, CoreEvent, EffortLevel, ExecutionMode,
-    FileDiff, HistoryItem, McpServerInfo, ModelOption, PermissionDecision, PermissionRequest,
-    PluginInfo, QuotaBucket, QuotaGroup, TextDeltaEvent, TokenUsage, ToolCallState,
+    sanitize_acp_title, AccountQuotaSnapshot, AgentOption, ChangedFileStatus, CoreEvent,
+    EffortLevel, ExecutionMode, FileDiff, HistoryItem, McpServerInfo, ModelOption,
+    PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket, QuotaGroup,
+    SessionChangedFile, SessionFilesChangedEvent, TextDeltaEvent, TokenUsage, ToolCallState,
     ToolCallStatus, ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
@@ -408,6 +409,350 @@ impl ReplayAccumulator {
     pub fn snapshot(&self) -> Vec<HistoryItem> {
         self.items.clone()
     }
+}
+
+#[derive(Debug, Clone)]
+struct RawFileChange {
+    call_id: String,
+    path: String,
+    old_text: Option<String>,
+    new_text: Option<String>,
+    fallback_status: Option<ChangedFileStatus>,
+}
+
+/// Consolidates file creations, edits, and deletions reported by ACP tool calls in a session.
+#[derive(Debug, Default)]
+pub struct ChangedFilesTracker {
+    files: Vec<SessionChangedFile>,
+    index_by_key: HashMap<String, usize>,
+    seen_call_keys: HashMap<String, Vec<String>>,
+}
+
+impl ChangedFilesTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Ingests an ACP `session/update` payload and returns `true` if the consolidated
+    /// changed-files summary was modified.
+    pub fn ingest_update(&mut self, params: &Value) -> bool {
+        let changes = extract_raw_file_changes(params);
+        if changes.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for ch in changes {
+            let key = normalize_file_key(&ch.path);
+            if key.is_empty() {
+                continue;
+            }
+            changed = true;
+            if let Some(&idx) = self.index_by_key.get(&key) {
+                let entry = &mut self.files[idx];
+                let seen_calls = self.seen_call_keys.entry(key.clone()).or_default();
+                let is_new_call = !seen_calls.iter().any(|id| id == &ch.call_id);
+                if is_new_call {
+                    seen_calls.push(ch.call_id.clone());
+                    entry.edit_count = entry.edit_count.saturating_add(1);
+                }
+                entry.last_call_id = ch.call_id;
+                if entry.original_text.is_none() && ch.old_text.is_some() {
+                    entry.original_text = ch.old_text;
+                }
+                if ch.new_text.is_some() {
+                    entry.modified_text = ch.new_text;
+                }
+                let orig = entry.original_text.as_deref().unwrap_or("");
+                let modified = entry.modified_text.as_deref().unwrap_or("");
+                let (hunks, additions, deletions) = compute_line_diff(orig, modified);
+                entry.hunks = hunks;
+                entry.additions = additions;
+                entry.deletions = deletions;
+                entry.status = determine_changed_status(orig, modified, Some(entry.status));
+            } else {
+                let orig = ch.old_text.as_deref().unwrap_or("");
+                let modified = ch.new_text.as_deref().unwrap_or("");
+                let (hunks, additions, deletions) = compute_line_diff(orig, modified);
+                let status = determine_changed_status(orig, modified, ch.fallback_status);
+                let idx = self.files.len();
+                self.index_by_key.insert(key.clone(), idx);
+                self.seen_call_keys.insert(key, vec![ch.call_id.clone()]);
+                self.files.push(SessionChangedFile {
+                    path: ch.path,
+                    status,
+                    additions,
+                    deletions,
+                    hunks,
+                    original_text: ch.old_text,
+                    modified_text: ch.new_text,
+                    edit_count: 1,
+                    last_call_id: ch.call_id,
+                });
+            }
+        }
+        changed
+    }
+
+    pub fn snapshot(&self, session_id: &str) -> SessionFilesChangedEvent {
+        let mut total_additions = 0u32;
+        let mut total_deletions = 0u32;
+        for f in &self.files {
+            total_additions = total_additions.saturating_add(f.additions);
+            total_deletions = total_deletions.saturating_add(f.deletions);
+        }
+        SessionFilesChangedEvent {
+            session_id: session_id.to_string(),
+            files: self.files.clone(),
+            total_additions,
+            total_deletions,
+        }
+    }
+}
+
+fn normalize_file_key(path: &str) -> String {
+    let normalized = path.trim().replace('\\', "/");
+    #[cfg(windows)]
+    {
+        normalized.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        normalized
+    }
+}
+
+fn determine_changed_status(
+    original: &str,
+    modified: &str,
+    hint: Option<ChangedFileStatus>,
+) -> ChangedFileStatus {
+    if original.is_empty() && !modified.is_empty() {
+        return ChangedFileStatus::Created;
+    }
+    if !original.is_empty() && modified.is_empty() {
+        return ChangedFileStatus::Deleted;
+    }
+    hint.unwrap_or(ChangedFileStatus::Modified)
+}
+
+fn extract_raw_file_changes(params: &Value) -> Vec<RawFileChange> {
+    let update = params.get("update").unwrap_or(params);
+    let Some(kind) = update
+        .get("sessionUpdate")
+        .or_else(|| update.get("type"))
+        .and_then(Value::as_str)
+    else {
+        return Vec::new();
+    };
+    if !matches!(kind, "tool_call" | "tool_call_update") {
+        return Vec::new();
+    }
+
+    let call_id = update
+        .get("toolCallId")
+        .or_else(|| update.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+
+    let mut out = Vec::new();
+
+    // Primary: explicit ACP `content: [{ type: "diff", path, oldText, newText }]` blocks.
+    if let Some(contents) = update.get("content").and_then(Value::as_array) {
+        for item in contents {
+            if item.get("type").and_then(Value::as_str) == Some("diff") {
+                let path = item
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if path.is_empty() {
+                    continue;
+                }
+                let old_text = item
+                    .get("oldText")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                let new_text = item
+                    .get("newText")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                out.push(RawFileChange {
+                    call_id: call_id.clone(),
+                    path: path.to_string(),
+                    old_text,
+                    new_text,
+                    fallback_status: None,
+                });
+            }
+        }
+    }
+
+    if !out.is_empty() {
+        return out;
+    }
+
+    // Fallback: extract file write/edit metadata from tool parameters when no explicit diff block exists.
+    let tool_name = update
+        .get("name")
+        .or_else(|| update.get("title"))
+        .or_else(|| update.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let params_obj = update
+        .get("rawInput")
+        .or_else(|| update.get("parameters"))
+        .or_else(|| update.get("args"));
+    let Some(obj) = params_obj.and_then(Value::as_object) else {
+        return out;
+    };
+
+    let path = obj
+        .get("Path")
+        .or_else(|| obj.get("path"))
+        .or_else(|| obj.get("filePath"))
+        .or_else(|| obj.get("file_path"))
+        .or_else(|| obj.get("TargetFile"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let Some(path) = path else {
+        return out;
+    };
+
+    let is_write = tool_name.contains("write_file")
+        || tool_name.contains("create_file")
+        || tool_name.contains("write_to_file");
+    let is_edit = tool_name.contains("edit_file")
+        || tool_name.contains("replace_file")
+        || tool_name.contains("patch");
+
+    if is_write {
+        if let Some(content) = obj
+            .get("Content")
+            .or_else(|| obj.get("content"))
+            .or_else(|| obj.get("CodeContent"))
+            .and_then(Value::as_str)
+        {
+            out.push(RawFileChange {
+                call_id,
+                path: path.to_string(),
+                old_text: Some(String::new()),
+                new_text: Some(content.to_string()),
+                fallback_status: Some(ChangedFileStatus::Created),
+            });
+        }
+    } else if is_edit {
+        let old_text = obj
+            .get("Target")
+            .or_else(|| obj.get("oldText"))
+            .or_else(|| obj.get("old_string"))
+            .or_else(|| obj.get("TargetContent"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let new_text = obj
+            .get("Replacement")
+            .or_else(|| obj.get("newText"))
+            .or_else(|| obj.get("new_string"))
+            .or_else(|| obj.get("ReplacementContent"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        if old_text.is_some() || new_text.is_some() {
+            out.push(RawFileChange {
+                call_id,
+                path: path.to_string(),
+                old_text,
+                new_text,
+                fallback_status: Some(ChangedFileStatus::Modified),
+            });
+        }
+    }
+
+    out
+}
+
+/// Computes a unified diff string plus exact `(additions, deletions)` counts between two texts.
+/// Uses line-level LCS for normal files and falls back to full replace for very large files.
+fn compute_line_diff(old_text: &str, new_text: &str) -> (String, u32, u32) {
+    let old_lines: Vec<&str> = old_text.lines().collect();
+    let new_lines: Vec<&str> = new_text.lines().collect();
+
+    if old_lines.is_empty() && new_lines.is_empty() {
+        return (String::new(), 0, 0);
+    }
+
+    // Guard DP memory for huge files (> 1000 lines on either side).
+    if old_lines.len().saturating_mul(new_lines.len()) > 400_000 {
+        let mut hunks = String::new();
+        for line in &old_lines {
+            hunks.push('-');
+            hunks.push_str(line);
+            hunks.push('\n');
+        }
+        for line in &new_lines {
+            hunks.push('+');
+            hunks.push_str(line);
+            hunks.push('\n');
+        }
+        return (hunks, new_lines.len() as u32, old_lines.len() as u32);
+    }
+
+    let n = old_lines.len();
+    let m = new_lines.len();
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if old_lines[i] == new_lines[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+
+    let mut hunks = String::new();
+    let mut additions = 0u32;
+    let mut deletions = 0u32;
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n && j < m {
+        if old_lines[i] == new_lines[j] {
+            hunks.push(' ');
+            hunks.push_str(old_lines[i]);
+            hunks.push('\n');
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            hunks.push('-');
+            hunks.push_str(old_lines[i]);
+            hunks.push('\n');
+            deletions += 1;
+            i += 1;
+        } else {
+            hunks.push('+');
+            hunks.push_str(new_lines[j]);
+            hunks.push('\n');
+            additions += 1;
+            j += 1;
+        }
+    }
+    while i < n {
+        hunks.push('-');
+        hunks.push_str(old_lines[i]);
+        hunks.push('\n');
+        deletions += 1;
+        i += 1;
+    }
+    while j < m {
+        hunks.push('+');
+        hunks.push_str(new_lines[j]);
+        hunks.push('\n');
+        additions += 1;
+        j += 1;
+    }
+
+    (hunks, additions, deletions)
 }
 
 fn parse_tool_call_state(update: &Value) -> ToolCallState {
@@ -1420,5 +1765,89 @@ Installed plugins:
             }
         });
         assert_eq!(extract_session_title_from_update(&tool_update), None);
+    }
+
+    #[test]
+    fn consolidates_changed_files_across_multiple_edits_and_fallbacks() {
+        let mut tracker = ChangedFilesTracker::new();
+
+        // First edit to src/main.rs via ACP diff content
+        assert!(tracker.ingest_update(&json!({
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "content": [{
+                    "type": "diff",
+                    "path": "src/main.rs",
+                    "oldText": "fn main() {\n    println!(\"v1\");\n}\n",
+                    "newText": "fn main() {\n    println!(\"v2\");\n}\n"
+                }]
+            }
+        })));
+
+        // Duplicate notification for the same call_id does not bump edit_count
+        assert!(tracker.ingest_update(&json!({
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "content": [{
+                    "type": "diff",
+                    "path": "src/main.rs",
+                    "oldText": "fn main() {\n    println!(\"v1\");\n}\n",
+                    "newText": "fn main() {\n    println!(\"v2\");\n}\n"
+                }]
+            }
+        })));
+
+        // Second edit to src/main.rs preserves original v1 text and updates to v3 + extra line
+        assert!(tracker.ingest_update(&json!({
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-2",
+                "status": "completed",
+                "content": [{
+                    "type": "diff",
+                    "path": "src/main.rs",
+                    "oldText": "fn main() {\n    println!(\"v2\");\n}\n",
+                    "newText": "fn main() {\n    println!(\"v3\");\n    println!(\"done\");\n}\n"
+                }]
+            }
+        })));
+
+        // Fallback creation via write_file parameters without explicit diff block
+        assert!(tracker.ingest_update(&json!({
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-3",
+                "name": "write_file",
+                "args": {
+                    "Path": "docs/notes.md",
+                    "Content": "# Notes\nLine 2\n"
+                }
+            }
+        })));
+
+        let snap = tracker.snapshot("s1");
+        assert_eq!(snap.files.len(), 2);
+
+        let main_file = &snap.files[0];
+        assert_eq!(main_file.path, "src/main.rs");
+        assert_eq!(main_file.status, ChangedFileStatus::Modified);
+        assert_eq!(main_file.edit_count, 2);
+        assert_eq!(main_file.deletions, 1);
+        assert_eq!(main_file.additions, 2);
+        assert!(main_file.original_text.as_deref().unwrap().contains("v1"));
+        assert!(main_file.modified_text.as_deref().unwrap().contains("v3"));
+
+        let created = &snap.files[1];
+        assert_eq!(created.path, "docs/notes.md");
+        assert_eq!(created.status, ChangedFileStatus::Created);
+        assert_eq!(created.additions, 2);
+        assert_eq!(created.deletions, 0);
+
+        assert_eq!(snap.total_additions, 4);
+        assert_eq!(snap.total_deletions, 1);
     }
 }

@@ -14,6 +14,7 @@ import type {
   PluginInfo,
   SessionContextStatus,
   SessionErrorEvent,
+  SessionFilesChangedEvent,
   SessionHistoryEvent,
   SessionState,
   SessionSummary,
@@ -44,6 +45,7 @@ export interface CoreEventHandlers {
   onContextUpdate?: (payload: SessionContextStatus) => void;
   onSessionHistory?: (payload: SessionHistoryEvent) => void;
   onSessionTitleUpdated?: (payload: SessionTitleUpdatedEvent) => void;
+  onFilesChanged?: (payload: SessionFilesChangedEvent) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();
@@ -988,5 +990,30 @@ export async function previewReadWorkspaceFile(
     textContent: text,
     dataBase64: null,
     requestedLine: null,
+  };
+}
+
+export async function previewGetSessionChangedFiles(
+  sessionId: string
+): Promise<SessionFilesChangedEvent> {
+  return {
+    sessionId,
+    files: [
+      {
+        path: "src-tauri/src/agy/mod.rs",
+        status: "modified",
+        additions: 8,
+        deletions: 3,
+        hunks: SAMPLE_DIFF,
+        originalText:
+          "pub fn classify_stderr(line: &str) -> Option<ErrorCode> {\n    let lower = line.to_ascii_lowercase();\n    if lower.contains(\"not logged in\") {\n        return Some(ErrorCode::AgyNotAuthenticated);\n    }\n    None\n}\n",
+        modifiedText:
+          "pub fn classify_stderr(line: &str) -> Option<ErrorCode> {\n    let lower = line.to_ascii_lowercase();\n    let auth_markers = [\"not logged in\", \"token expired\", \"re-authenticate\"];\n    if auth_markers.iter().any(|m| lower.contains(m)) {\n        return Some(ErrorCode::AgyNotAuthenticated);\n    }\n    None\n}\n",
+        editCount: 1,
+        lastCallId: "preview-diff-1",
+      },
+    ],
+    totalAdditions: 8,
+    totalDeletions: 3,
   };
 }

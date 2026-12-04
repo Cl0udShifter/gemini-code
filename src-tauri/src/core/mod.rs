@@ -14,6 +14,7 @@ pub const EVENT_SESSION_ERROR: &str = "agy://session-error";
 pub const EVENT_CONTEXT_UPDATE: &str = "agy://context-update";
 pub const EVENT_SESSION_HISTORY: &str = "agy://session-history";
 pub const EVENT_SESSION_TITLE_UPDATED: &str = "agy://session-title-updated";
+pub const EVENT_FILES_CHANGED: &str = "agy://files-changed";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -579,6 +580,37 @@ pub struct SessionTitleUpdatedEvent {
     pub auto_generated: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangedFileStatus {
+    Created,
+    Modified,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionChangedFile {
+    pub path: String,
+    pub status: ChangedFileStatus,
+    pub additions: u32,
+    pub deletions: u32,
+    pub hunks: String,
+    pub original_text: Option<String>,
+    pub modified_text: Option<String>,
+    pub edit_count: u32,
+    pub last_call_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFilesChangedEvent {
+    pub session_id: String,
+    pub files: Vec<SessionChangedFile>,
+    pub total_additions: u32,
+    pub total_deletions: u32,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum LayoutPreset {
     #[default]
@@ -880,6 +912,7 @@ pub enum CoreEvent {
     ContextUpdate(SessionContextStatus),
     SessionHistory(SessionHistoryEvent),
     SessionTitleUpdated(SessionTitleUpdatedEvent),
+    FilesChanged(SessionFilesChangedEvent),
 }
 
 pub fn now_unix_ms() -> i64 {
