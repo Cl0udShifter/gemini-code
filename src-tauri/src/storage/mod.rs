@@ -12,6 +12,15 @@ use crate::error::{AppError, ErrorCode};
 
 pub const NOTIFICATION_PREFS_KEY: &str = "ui_notification_preferences";
 
+const DEFAULT_UNTITLED_SESSION_TITLE: &str = "Nova sessao";
+
+fn resolve_display_title(custom_title: Option<String>) -> String {
+    custom_title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| DEFAULT_UNTITLED_SESSION_TITLE.to_string())
+}
+
 pub struct AppStore {
     conn: Mutex<Connection>,
 }
@@ -386,7 +395,7 @@ impl AppStore {
             let conv_id: String = row.get(0)?;
             let custom_title: Option<String> = row.get(2)?;
             Ok(SessionSummary {
-                title: custom_title.unwrap_or_else(|| conv_id.clone()),
+                title: resolve_display_title(custom_title),
                 conversation_id: conv_id,
                 workspace_id: row.get(1)?,
                 pinned: row.get::<_, i64>(3)? != 0,
@@ -473,7 +482,7 @@ impl AppStore {
                 let id: String = row.get(0)?;
                 let custom: Option<String> = row.get(2)?;
                 Ok(SessionSummary {
-                    title: custom.unwrap_or_else(|| id.clone()),
+                    title: resolve_display_title(custom),
                     conversation_id: id,
                     workspace_id: row.get(1)?,
                     pinned: row.get::<_, i64>(3)? != 0,
@@ -567,7 +576,7 @@ impl AppStore {
                 let id: String = row.get(0)?;
                 let custom: Option<String> = row.get(2)?;
                 Ok(SessionSummary {
-                    title: custom.unwrap_or_else(|| id.clone()),
+                    title: resolve_display_title(custom),
                     conversation_id: id,
                     workspace_id: row.get(1)?,
                     pinned: row.get::<_, i64>(3)? != 0,
@@ -923,7 +932,14 @@ mod tests {
     #[test]
     fn sets_auto_session_title_only_when_absent_and_preserves_manual_renames() {
         let store = AppStore::open_in_memory().unwrap();
-        let conv = "conv-auto-title";
+        let conv = "c3b66b04-872b-4fbe-a3a4-058a026ef20a";
+
+        // Newly created untitled session must display clean placeholder instead of raw UUID
+        store
+            .upsert_session_metadata(conv, None, None, &TokenUsage::default())
+            .unwrap();
+        let initial_list = store.list_session_metadata(None).unwrap();
+        assert_eq!(initial_list[0].title, "Nova sessao");
 
         // Initially absent -> assigns auto title
         let first = store

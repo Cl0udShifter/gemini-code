@@ -126,10 +126,15 @@ pub async fn list_sessions(
                 if deleted.contains(&conv_id) {
                     continue;
                 }
+                let display_title = if title.trim().is_empty() || title.trim() == conv_id {
+                    "Nova sessao".to_string()
+                } else {
+                    title
+                };
                 merged.entry(conv_id.clone()).or_insert(SessionSummary {
                     conversation_id: conv_id,
                     workspace_id: None,
-                    title,
+                    title: display_title,
                     pinned: false,
                     updated_at: 0,
                     usage: TokenUsage::default(),
