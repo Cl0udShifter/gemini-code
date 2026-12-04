@@ -823,4 +823,86 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       container.querySelectorAll("[data-pane-id]")[0]?.getAttribute("data-pane-active")
     ).toBe("true");
   });
+
+  it("browses workspace files in Sidebar Files tab, opens code/MD with Ctrl+F and Quick Open (Ctrl+P)", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    // Switch Sidebar to Files tab
+    const filesTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === "Files"
+    ) as HTMLButtonElement | undefined;
+    expect(filesTab).toBeTruthy();
+
+    await act(async () => {
+      filesTab?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(container.textContent).toContain("package.json");
+    expect(container.textContent).toContain("README.md");
+
+    // Expand src folder and click App.tsx -> opens file viewer pane
+    const srcFolder = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("[+]") && b.textContent?.includes("src")
+    ) as HTMLButtonElement | undefined;
+    expect(srcFolder).toBeTruthy();
+
+    await act(async () => {
+      srcFolder?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const appFileBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("App.tsx")
+    ) as HTMLButtonElement | undefined;
+    expect(appFileBtn).toBeTruthy();
+
+    await act(async () => {
+      appFileBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    expect(container.textContent).toContain("src/App.tsx");
+    expect(container.textContent).toContain("classify_stderr");
+
+    // Open inline find bar inside file viewer
+    const findBtn = container.querySelector(
+      'button[aria-label="Buscar no arquivo"]'
+    ) as HTMLButtonElement | null;
+    expect(findBtn).toBeTruthy();
+    await act(async () => {
+      findBtn?.click();
+    });
+    const findInput = container.querySelector(
+      'input[aria-label="Buscar texto no arquivo"]'
+    ) as HTMLInputElement | null;
+    expect(findInput).toBeTruthy();
+
+    // Open Quick Open via Ctrl+P and open README.md (reusing the file pane)
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true })
+      );
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(container.textContent).toContain("QUICK OPEN");
+
+    const readmeQuickBtn = Array.from(container.querySelectorAll("dialog button")).find(
+      (b) => b.textContent?.includes("README.md")
+    ) as HTMLButtonElement | undefined;
+    expect(readmeQuickBtn).toBeTruthy();
+
+    await act(async () => {
+      readmeQuickBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    expect(container.textContent).toContain("Preview: README.md");
+    expect(container.textContent).toContain("[raw]");
+  });
 });

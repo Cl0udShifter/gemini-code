@@ -29,6 +29,7 @@ interface SettingsPanelProps {
 
 const SHORTCUTS = [
   ["Ctrl+K", "Abrir / fechar Command Palette"],
+  ["Ctrl+P", "Quick Open: buscar e abrir arquivo do workspace"],
   ["Ctrl+B", "Recolher / expandir sidebar"],
   ["Ctrl+N", "Iniciar nova sessao no workspace ativo"],
   ["Ctrl+\\", "Dividir painel (1x1 -> 2x1 -> 3x1 -> 2x2)"],

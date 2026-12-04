@@ -8,6 +8,7 @@ import {
 } from "../lib/ipc";
 import { APP_VERSION, isTauriRuntime, pickFolderDialog } from "../lib/desktop";
 import type { MainView } from "../state/useAppController";
+import { FileExplorer } from "./FileExplorer";
 
 interface SidebarProps {
   open: boolean;
@@ -17,6 +18,7 @@ interface SidebarProps {
   sessions: SessionSummary[];
   activeSession: SessionState | null;
   openConversationIds: ReadonlySet<string>;
+  activeFilePath: string | null;
   hasPendingPermission: boolean;
   activeView: MainView;
   onSelectWorkspace: (ws: Workspace) => void;
@@ -29,6 +31,8 @@ interface SidebarProps {
     clientY: number
   ) => void;
   onNewSession: () => void;
+  onOpenFile: (relativePath: string) => void;
+  onOpenQuickOpen: () => void;
   onPinSession: (conversationId: string, pinned: boolean) => void;
   onRenameSession: (conversationId: string, title: string) => void;
   onDeleteSession: (conversationId: string) => void;
@@ -56,6 +60,7 @@ export function Sidebar({
   sessions,
   activeSession,
   openConversationIds,
+  activeFilePath,
   hasPendingPermission,
   activeView,
   onSelectWorkspace,
@@ -64,12 +69,15 @@ export function Sidebar({
   onSelectSession,
   onStartSessionDrag,
   onNewSession,
+  onOpenFile,
+  onOpenQuickOpen,
   onPinSession,
   onRenameSession,
   onDeleteSession,
   onSelectView,
   onCloseMobile,
 }: SidebarProps) {
+  const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
   const [wsPopoverOpen, setWsPopoverOpen] = useState(false);
   const [addingManual, setAddingManual] = useState(false);
   const [manualPath, setManualPath] = useState("");
@@ -517,8 +525,53 @@ export function Sidebar({
         ) : null}
       </div>
 
-      {/* Sessions List */}
+      {/* Sidebar Mode Tabs: Sessions | Files */}
+      <div
+        className="px-2.5 py-1.5 flex items-center gap-1 shrink-0"
+        style={{ borderBottom: "1px solid var(--border-subtle)" }}
+        role="tablist"
+        aria-label="Modo da barra lateral"
+      >
+        {(["sessions", "files"] as const).map((tab) => {
+          const active = sidebarTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSidebarTab(tab)}
+              className="flex-1 py-1 rounded-[2px] text-[11.5px] cursor-pointer"
+              style={{
+                backgroundColor: active ? "var(--bg-input)" : "transparent",
+                color: active ? "var(--accent-amber)" : "var(--fg-muted)",
+                border: active
+                  ? "1px solid var(--border-default)"
+                  : "1px solid transparent",
+                fontFamily: "var(--font-tui)",
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              {tab === "sessions" ? "Sessions" : "Files"}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Sessions List or File Explorer */}
       <div className="flex-1 overflow-y-auto tui-scroll p-2 space-y-3">
+        {sidebarTab === "files" ? (
+          <FileExplorer
+            workspacePath={activeWorkspace?.path ?? null}
+            activeFilePath={activeFilePath}
+            onOpenFile={(relPath) => {
+              onOpenFile(relPath);
+              onCloseMobile();
+            }}
+            onOpenQuickOpen={onOpenQuickOpen}
+          />
+        ) : (
+        <>
         {pinned.length > 0 ? (
           <div className="space-y-0.5">
             <div
@@ -568,6 +621,8 @@ export function Sidebar({
             recent.map(renderSessionRow)
           )}
         </div>
+        </>
+        )}
 
         {/* Extensions Navigation (Phase 2) */}
         <div

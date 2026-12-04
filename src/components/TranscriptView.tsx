@@ -30,6 +30,7 @@ interface TranscriptViewProps {
   onOpenStderr: () => void;
   onDismissGlobalError: () => void;
   onOpenDiffInPane?: (diff: FileDiff) => void;
+  onOpenFile?: (filePath: string, line?: number | null) => void;
 }
 
 function statusBadge(status: SessionState["status"] | undefined) {
@@ -63,10 +64,12 @@ function ToolRow({
   tool,
   restored,
   onOpenDiffInPane,
+  onOpenFile,
 }: {
   tool: ToolCallState;
   restored?: boolean;
   onOpenDiffInPane?: (diff: FileDiff) => void;
+  onOpenFile?: (filePath: string, line?: number | null) => void;
 }) {
   const [expanded, setExpanded] = useState(
     restored ? false : Boolean(tool.error || tool.diff)
@@ -149,6 +152,19 @@ function ToolRow({
           >
             <span>call:{tool.callId}</span>
             <div className="flex items-center gap-1.5">
+              {onOpenFile &&
+              typeof (tool.parameters.path ?? tool.parameters.file) === "string" &&
+              String(tool.parameters.path ?? tool.parameters.file).trim() ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenFile(String(tool.parameters.path ?? tool.parameters.file).trim())
+                  }
+                  className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+                >
+                  Abrir arquivo
+                </button>
+              ) : null}
               {tool.diff && onOpenDiffInPane ? (
                 <button
                   type="button"
@@ -360,6 +376,7 @@ export function TranscriptView({
   onOpenStderr,
   onDismissGlobalError,
   onOpenDiffInPane,
+  onOpenFile,
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [manualWsPath, setManualWsPath] = useState("");
@@ -713,6 +730,7 @@ export function TranscriptView({
                     tool={entry.tool}
                     restored={entry.restored}
                     onOpenDiffInPane={onOpenDiffInPane}
+                    onOpenFile={onOpenFile}
                   />
                 );
               }
@@ -735,6 +753,7 @@ export function TranscriptView({
                         <MarkdownContent
                           text={entry.text}
                           streaming={entry.streaming}
+                          onOpenFile={onOpenFile}
                         />
                       </div>
                     </div>

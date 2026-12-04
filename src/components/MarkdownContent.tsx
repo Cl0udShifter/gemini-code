@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copyToClipboard } from "../lib/desktop";
+import { parseFileLinkTarget } from "../lib/syntaxHighlight";
 
 interface MarkdownBlock {
   type: "code" | "heading" | "list" | "paragraph";
@@ -84,9 +85,12 @@ function parseBlocks(raw: string): MarkdownBlock[] {
   return blocks;
 }
 
-function renderInline(text: string): ReactNode[] {
+function renderInline(
+  text: string,
+  onOpenFile?: (filePath: string, line?: number | null) => void
+): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  const pattern = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -98,20 +102,75 @@ function renderInline(text: string): ReactNode[] {
       );
     }
     const token = match[0];
-    if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code
-          key={`c-${key++}`}
-          className="tui-literal-code px-1 py-0.5 text-[13px] rounded-[2px]"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            border: "1px solid var(--border-subtle)",
-            color: "var(--fg-primary)",
-          }}
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
+    if (token.startsWith("[") && token.endsWith(")")) {
+      const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        const fileTarget = onOpenFile ? parseFileLinkTarget(href) : null;
+        if (fileTarget && onOpenFile) {
+          nodes.push(
+            <button
+              key={`fl-${key++}`}
+              type="button"
+              onClick={() => onOpenFile(fileTarget.path, fileTarget.line)}
+              className="inline bg-transparent border-0 p-0 underline cursor-pointer hover:text-[#E59A63]"
+              style={{ color: "var(--accent-amber)", fontFamily: "var(--font-tui)" }}
+              title={`Abrir ${fileTarget.path}${fileTarget.line ? `:${fileTarget.line}` : ""}`}
+            >
+              {label}
+            </button>
+          );
+        } else {
+          nodes.push(
+            <a
+              key={`a-${key++}`}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="underline hover:text-[#E59A63]"
+              style={{ color: "var(--status-info)" }}
+            >
+              {label}
+            </a>
+          );
+        }
+      }
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      const inner = token.slice(1, -1);
+      const fileTarget = onOpenFile ? parseFileLinkTarget(inner) : null;
+      if (fileTarget && onOpenFile) {
+        nodes.push(
+          <button
+            key={`fc-${key++}`}
+            type="button"
+            onClick={() => onOpenFile(fileTarget.path, fileTarget.line)}
+            className="tui-literal-code inline px-1 py-0.5 text-[13px] rounded-[2px] cursor-pointer hover:border-[#E59A63] hover:text-[#E59A63]"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--fg-primary)",
+              fontFamily: "var(--font-tui)",
+            }}
+            title={`Abrir ${fileTarget.path}${fileTarget.line ? `:${fileTarget.line}` : ""} no painel`}
+          >
+            {inner}
+          </button>
+        );
+      } else {
+        nodes.push(
+          <code
+            key={`c-${key++}`}
+            className="tui-literal-code px-1 py-0.5 text-[13px] rounded-[2px]"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--fg-primary)",
+            }}
+          >
+            {inner}
+          </code>
+        );
+      }
     } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={`b-${key++}`} className="font-semibold" style={{ color: "var(--fg-primary)" }}>
@@ -175,6 +234,7 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
 interface MarkdownContentProps {
   text: string;
   streaming?: boolean;
+  onOpenFile?: (filePath: string, line?: number | null) => void;
 }
 
 function prefersReducedMotion(): boolean {
@@ -244,7 +304,11 @@ function useSmoothStream(targetText: string, streaming: boolean): {
   };
 }
 
-export function MarkdownContent({ text, streaming = false }: MarkdownContentProps) {
+export function MarkdownContent({
+  text,
+  streaming = false,
+  onOpenFile,
+}: MarkdownContentProps) {
   const { visibleText, revealing } = useSmoothStream(text, streaming);
   const blocks = parseBlocks(visibleText);
 
@@ -275,7 +339,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
               className="text-[14.5px] font-semibold pt-1"
               style={{ color: "var(--fg-primary)" }}
             >
-              {renderInline(block.content)}
+              {renderInline(block.content, onOpenFile)}
               {isLast && revealing ? (
                 <span className="tui-cursor" aria-hidden="true" />
               ) : null}
@@ -293,7 +357,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
             >
               {block.items.map((item, itemIdx) => (
                 <li key={`li-${itemIdx}`}>
-                  {renderInline(item)}
+                  {renderInline(item, onOpenFile)}
                   {isLast && revealing && itemIdx === block.items!.length - 1 ? (
                     <span className="tui-cursor" aria-hidden="true" />
                   ) : null}
@@ -305,7 +369,7 @@ export function MarkdownContent({ text, streaming = false }: MarkdownContentProp
 
         return (
           <p key={`b-${index}`} className="m-0 whitespace-pre-wrap">
-            {renderInline(block.content)}
+            {renderInline(block.content, onOpenFile)}
             {isLast && revealing ? (
               <span className="tui-cursor" aria-hidden="true" />
             ) : null}

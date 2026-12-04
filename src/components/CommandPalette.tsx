@@ -34,6 +34,7 @@ interface CommandPaletteProps {
   onSelectSession: (summary: SessionSummary) => void;
   onPinActiveSession: () => void;
   onOpenContext: () => void;
+  onOpenQuickOpen: () => void;
   onCompactSession: () => void;
   onSetLayoutPreset: (preset: LayoutPreset) => void;
   onSplitPane: () => void;
@@ -62,6 +63,7 @@ export function CommandPalette({
   onSelectSession,
   onPinActiveSession,
   onOpenContext,
+  onOpenQuickOpen,
   onCompactSession,
   onSetLayoutPreset,
   onSplitPane,
@@ -115,6 +117,13 @@ export function CommandPalette({
             },
           ]
         : []),
+      {
+        id: "action-quick-open",
+        group: "Acoes",
+        label: "Quick Open: buscar arquivo no workspace",
+        shortcut: "Ctrl+P",
+        run: onOpenQuickOpen,
+      },
       {
         id: "action-split-pane",
         group: "Layout",
@@ -281,6 +290,7 @@ export function CommandPalette({
     onCompactSession,
     onNewSession,
     onOpenContext,
+    onOpenQuickOpen,
     onPinActiveSession,
     onSelectEffort,
     onSelectMode,

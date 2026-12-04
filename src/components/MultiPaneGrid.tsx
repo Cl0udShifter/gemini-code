@@ -60,6 +60,7 @@ interface MultiPaneGridProps {
   onOpenStderr: () => void;
   onDismissGlobalError: () => void;
   onOpenDiffInPane: (diff: FileDiff) => void;
+  onOpenFile: (filePath: string, line?: number | null) => void;
   onDropSession: (conversationId: string) => void;
   externalDragOver?: boolean;
 }
@@ -97,6 +98,7 @@ export function MultiPaneGrid({
   onOpenStderr,
   onDismissGlobalError,
   onOpenDiffInPane,
+  onOpenFile,
   onDropSession,
   externalDragOver = false,
 }: MultiPaneGridProps) {
@@ -284,6 +286,7 @@ export function MultiPaneGrid({
               onOpenStderr={onOpenStderr}
               onDismissGlobalError={onDismissGlobalError}
               onOpenDiffInPane={onOpenDiffInPane}
+              onOpenFile={onOpenFile}
             />
             <ComposerBar
               session={paneSession}
@@ -304,8 +307,10 @@ export function MultiPaneGrid({
         ) : (
           <AuxPaneView
             content={pane.content}
+            workspacePath={paneWorkspace?.path ?? null}
             recentDiffs={recentDiffs}
             onUpdateContent={(next) => onChangePaneContent(pane.id, next)}
+            onOpenFile={onOpenFile}
           />
         )}
       </div>

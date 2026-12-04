@@ -8,6 +8,7 @@ import { MultiPaneGrid } from "./components/MultiPaneGrid";
 import { StderrDrawer } from "./components/StderrDrawer";
 import { Statusline } from "./components/Statusline";
 import { CommandPalette } from "./components/CommandPalette";
+import { QuickOpenDialog } from "./components/QuickOpenDialog";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { McpServersView } from "./components/McpServersView";
 import { PluginsView } from "./components/PluginsView";
@@ -27,6 +28,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const ctrl = useAppController();
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [draggingSession, setDraggingSession] = useState<{
     conversationId: string;
     title: string;
@@ -103,6 +105,12 @@ export function App() {
         return;
       }
 
+      if (mod && !e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setQuickOpenOpen((v) => !v);
+        return;
+      }
+
       if (mod && !e.altKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         ctrl.toggleSidebar();
@@ -156,7 +164,7 @@ export function App() {
       }
 
       if (e.key === "Escape") {
-        if (ctrl.paletteOpen) return; // native <dialog> closes itself
+        if (ctrl.paletteOpen || quickOpenOpen) return; // native <dialog> closes itself
         if (ctrl.contextPopoverOpen) {
           ctrl.setContextPopoverOpen(false);
           return;
@@ -207,7 +215,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ctrl]);
+  }, [ctrl, quickOpenOpen]);
 
   if (ctrl.booting) {
     return (
@@ -262,6 +270,14 @@ export function App() {
     }
   }
 
+  const activeFilePane = ctrl.paneLayout.panes.find(
+    (p) => p.content.kind === "file"
+  );
+  const activeFilePath =
+    activeFilePane && activeFilePane.content.kind === "file"
+      ? activeFilePane.content.filePath || null
+      : null;
+
   const openView = (view: typeof ctrl.activeView) => {
     ctrl.setActiveView(view);
     if (view === "usage") {
@@ -300,6 +316,7 @@ export function App() {
             sessions={ctrl.sessions}
             activeSession={ctrl.session}
             openConversationIds={openConversationIds}
+            activeFilePath={activeFilePath}
             hasPendingPermission={Boolean(ctrl.pendingPermission)}
             activeView={ctrl.activeView}
             onSelectWorkspace={(ws) => void ctrl.handleSelectWorkspace(ws)}
@@ -311,6 +328,8 @@ export function App() {
             }}
             onStartSessionDrag={handleStartSessionDrag}
             onNewSession={() => void ctrl.handleNewSession()}
+            onOpenFile={(relPath) => ctrl.handleOpenFileInPane(relPath)}
+            onOpenQuickOpen={() => setQuickOpenOpen(true)}
             onPinSession={(id, pinned) => void ctrl.handlePinSession(id, pinned)}
             onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
             onDeleteSession={(id) => void ctrl.handleDeleteSession(id)}
@@ -429,6 +448,7 @@ export function App() {
                 onOpenStderr={() => ctrl.setStderrOpen(true)}
                 onDismissGlobalError={() => ctrl.setGlobalError(null)}
                 onOpenDiffInPane={ctrl.handleOpenDiffInPane}
+                onOpenFile={ctrl.handleOpenFileInPane}
                 onDropSession={ctrl.handleDropSessionToPane}
                 externalDragOver={Boolean(draggingSession?.overDropZone)}
               />
@@ -492,6 +512,7 @@ export function App() {
           ctrl.setActiveView("session");
           ctrl.setContextPopoverOpen(true);
         }}
+        onOpenQuickOpen={() => setQuickOpenOpen(true)}
         onCompactSession={() => {
           ctrl.setActiveView("session");
           void ctrl.handleCompactSession();
@@ -508,6 +529,13 @@ export function App() {
         onToggleSidebar={ctrl.toggleSidebar}
         onToggleStderr={() => ctrl.setStderrOpen((v) => !v)}
         onSelectView={openView}
+      />
+
+      <QuickOpenDialog
+        open={quickOpenOpen}
+        workspacePath={ctrl.activeWorkspace?.path ?? null}
+        onClose={() => setQuickOpenOpen(false)}
+        onSelectFile={(relPath, line) => ctrl.handleOpenFileInPane(relPath, line)}
       />
 
       {draggingSession ? (

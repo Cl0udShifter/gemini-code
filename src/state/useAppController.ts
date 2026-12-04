@@ -51,6 +51,7 @@ import {
 } from "../lib/ipc";
 import { checkForAppUpdate, installAvailableUpdate } from "../lib/desktop";
 import { normalizeUnknownError } from "../lib/errors";
+import { parseFileLinkTarget } from "../lib/syntaxHighlight";
 import {
   applyLayoutPreset,
   closePaneById,
@@ -1623,6 +1624,43 @@ export function useAppController() {
     [activeWorkspace?.path, handleSplitPane]
   );
 
+  const handleOpenFileInPane = useCallback(
+    (rawFilePath: string, explicitLine?: number | null) => {
+      const parsed = parseFileLinkTarget(rawFilePath);
+      const filePath = parsed ? parsed.path : rawFilePath.trim();
+      const line = explicitLine ?? parsed?.line ?? null;
+      if (!filePath) return;
+
+      setActiveView("session");
+      const wsPath = activeWorkspace?.path ?? null;
+      const curr = paneLayoutRef.current;
+      const existingFilePane = curr.panes.find((p) => p.content.kind === "file");
+
+      if (existingFilePane) {
+        const nextLayout = updatePaneContentById(
+          { ...curr, activePaneId: existingFilePane.id },
+          existingFilePane.id,
+          {
+            kind: "file",
+            workspacePath: wsPath,
+            filePath,
+            line,
+          }
+        );
+        persistPaneLayout(nextLayout);
+        return;
+      }
+
+      handleSplitPane({
+        kind: "file",
+        workspacePath: wsPath,
+        filePath,
+        line,
+      });
+    },
+    [activeWorkspace?.path, handleSplitPane, persistPaneLayout]
+  );
+
   const handleOpenDiffInPane = useCallback(
     (diff: FileDiff) => {
       setRecentDiffs((prev) => ({ ...prev, [diff.path]: diff }));
@@ -1816,6 +1854,7 @@ export function useAppController() {
     handleSplitSessionToPane,
     handleDropSessionToPane,
     handleOpenAuxPane,
+    handleOpenFileInPane,
     handleOpenDiffInPane,
     handleSendPromptInPane,
     handleCancelTurnInPane,
