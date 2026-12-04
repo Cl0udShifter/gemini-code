@@ -354,7 +354,7 @@ export function useAppController() {
               {
                 conversationId: started.conversationId,
                 workspaceId: targetWsId,
-                title: `Sessao ${started.conversationId.slice(0, 8)}`,
+                title: "Nova sessao",
                 pinned: false,
                 updatedAt: Date.now(),
                 usage: started.usage,
@@ -697,6 +697,36 @@ export function useAppController() {
         if (resumingConvIdRef.current === ev.conversationId) {
           resumingConvIdRef.current = null;
         }
+      },
+      onSessionTitleUpdated: (ev) => {
+        if (!active) return;
+        const cleanTitle = ev.title.trim();
+        if (!cleanTitle) return;
+        setSessions((prev) => {
+          const exists = prev.some((s) => s.conversationId === ev.conversationId);
+          if (exists) {
+            return prev.map((s) =>
+              s.conversationId === ev.conversationId ? { ...s, title: cleanTitle } : s
+            );
+          }
+          return [
+            {
+              conversationId: ev.conversationId,
+              workspaceId: activeWorkspaceIdRef.current,
+              title: cleanTitle,
+              pinned: false,
+              updatedAt: Date.now(),
+              usage: {
+                inputTokens: 0,
+                outputTokens: 0,
+                thinkingTokens: 0,
+                cacheReadTokens: 0,
+                totalTokens: 0,
+              },
+            },
+            ...prev,
+          ];
+        });
       },
     }).then((unlisten) => {
       if (active) {

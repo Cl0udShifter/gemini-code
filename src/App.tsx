@@ -279,6 +279,7 @@ export function App() {
                 onToggleSidebar={ctrl.toggleSidebar}
                 onOpenPalette={() => ctrl.setPaletteOpen(true)}
                 onAddWorkspace={(path) => void ctrl.handleAddWorkspace(path)}
+                onRenameSession={(id, title) => void ctrl.handleRenameSession(id, title)}
                 onRestartSession={() => void ctrl.handleRestartSession()}
                 onRespondPermission={(reqId, decision) =>
                   void ctrl.handleRespondPermission(reqId, decision)

@@ -615,4 +615,79 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     });
     expect(masterSwitch?.getAttribute("aria-checked")).toBe("false");
   });
+
+  it("shows Nova sessao for new sessions, auto-updates title on first prompt, and supports header double-click rename", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    const newBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "+ new"
+    ) as HTMLButtonElement | undefined;
+    expect(newBtn).toBeTruthy();
+
+    await act(async () => {
+      newBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    const headerBefore = container.querySelector("h1");
+    expect(headerBefore?.textContent).toBe("Nova sessao");
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
+    expect(textarea).toBeTruthy();
+    await act(async () => {
+      if (textarea) {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          "value"
+        )?.set;
+        setter?.call(textarea, "Corrigir timeout no worker ACP");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+
+    const sendBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Send")
+    ) as HTMLButtonElement | undefined;
+    expect(sendBtn).toBeTruthy();
+
+    await act(async () => {
+      sendBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    const headerAfter = container.querySelector("h1");
+    expect(headerAfter?.textContent).toBe("Corrigir timeout no worker ACP");
+
+    // Double-click header title to rename manually
+    await act(async () => {
+      headerAfter?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+
+    const renameInput = container.querySelector(
+      'input[aria-label="Renomear titulo da sessao"]'
+    ) as HTMLInputElement | null;
+    expect(renameInput).toBeTruthy();
+
+    await act(async () => {
+      if (renameInput) {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        )?.set;
+        setter?.call(renameInput, "Timeout ACP corrigido");
+        renameInput.dispatchEvent(new Event("input", { bubbles: true }));
+        renameInput.form?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true })
+        );
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(container.querySelector("h1")?.textContent).toBe("Timeout ACP corrigido");
+  });
 });

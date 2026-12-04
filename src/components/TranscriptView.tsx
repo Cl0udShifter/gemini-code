@@ -26,6 +26,7 @@ interface TranscriptViewProps {
   onToggleSidebar: () => void;
   onOpenPalette: () => void;
   onAddWorkspace: (path: string) => void;
+  onRenameSession: (conversationId: string, title: string) => void;
   onRestartSession: () => void;
   onRespondPermission: (requestId: string, decision: PermissionDecision) => void;
   onOpenStderr: () => void;
@@ -338,6 +339,7 @@ export function TranscriptView({
   onToggleSidebar,
   onOpenPalette,
   onAddWorkspace,
+  onRenameSession,
   onRestartSession,
   onRespondPermission,
   onOpenStderr,
@@ -345,6 +347,8 @@ export function TranscriptView({
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [manualWsPath, setManualWsPath] = useState("");
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState("");
 
   const lastEntry = entries[entries.length - 1];
   const lastTextLen =
@@ -363,9 +367,31 @@ export function TranscriptView({
   }, [entries.length, lastTextLen, endsWithHistoryDivider, session?.sessionId]);
 
   const badge = statusBadge(session?.status);
-  const sessionTitle =
-    sessionSummary?.title ??
-    (session ? `Sessao ${session.conversationId.slice(0, 8)}` : "Nova sessao");
+  const sessionTitle = sessionSummary?.title ?? "Nova sessao";
+
+  useEffect(() => {
+    setEditingHeaderTitle(false);
+    setHeaderTitleDraft("");
+  }, [session?.conversationId]);
+
+  const startHeaderRename = () => {
+    if (!workspace || !session) return;
+    setEditingHeaderTitle(true);
+    setHeaderTitleDraft(sessionTitle);
+  };
+
+  const commitHeaderRename = () => {
+    if (!session) {
+      setEditingHeaderTitle(false);
+      return;
+    }
+    const clean = headerTitleDraft.trim();
+    setEditingHeaderTitle(false);
+    setHeaderTitleDraft("");
+    if (clean && clean !== sessionTitle) {
+      onRenameSession(session.conversationId, clean);
+    }
+  };
 
   const handleBrowseWorkspace = async () => {
     const picked = await pickFolderDialog("Selecionar pasta de projeto");
@@ -400,9 +426,44 @@ export function TranscriptView({
               {sidebarOpen ? "[<]" : "[>]"}
             </button>
             <div className="min-w-0">
-              <h1 className="m-0 text-[15px] font-semibold leading-[1.4] truncate">
-                {workspace ? sessionTitle : "Nenhum workspace ativo"}
-              </h1>
+              {workspace && session && editingHeaderTitle ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    commitHeaderRename();
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={headerTitleDraft}
+                    onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setEditingHeaderTitle(false);
+                        setHeaderTitleDraft("");
+                      }
+                    }}
+                    onBlur={commitHeaderRename}
+                    aria-label="Renomear titulo da sessao"
+                    className="tui-field h-[26px] px-2 text-[14px] font-semibold w-[280px] max-w-full"
+                    autoFocus
+                  />
+                </form>
+              ) : (
+                <h1
+                  key={workspace ? sessionTitle : "no-ws"}
+                  onDoubleClick={startHeaderRename}
+                  className="tui-reveal m-0 text-[15px] font-semibold leading-[1.4] truncate cursor-text"
+                  title={
+                    workspace && session
+                      ? `${sessionTitle} (duplo clique para renomear)`
+                      : undefined
+                  }
+                >
+                  {workspace ? sessionTitle : "Nenhum workspace ativo"}
+                </h1>
+              )}
               <div
                 className="text-[12px] truncate"
                 style={{ color: "var(--fg-muted)" }}
