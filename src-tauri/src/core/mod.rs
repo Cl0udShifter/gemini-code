@@ -441,9 +441,7 @@ pub fn build_desktop_notification(
                 body,
             })
         }
-        CoreEvent::TurnComplete(ev)
-            if prefs.notify_on_long_turn && ev.duration_ms >= prefs.long_turn_threshold_ms =>
-        {
+        CoreEvent::TurnComplete(ev) if prefs.notify_on_long_turn => {
             let dur = format_duration_short(ev.duration_ms);
             match ev.status {
                 TurnCompleteStatus::Success => Some(DesktopNotification {
@@ -692,8 +690,8 @@ mod tests {
         assert_eq!(notif.title, "Gemini Code: Task completed");
         assert_eq!(notif.body, "Finished in <1s. Ready for your next prompt.");
 
-        // Custom threshold (15s) skips shorter turns and notifies longer turns
-        let with_threshold = NotificationPreferences {
+        // Legacy non-zero threshold in SQLite no longer suppresses completed task notifications
+        let with_legacy_threshold = NotificationPreferences {
             long_turn_threshold_ms: 15_000,
             ..prefs.clone()
         };
@@ -701,18 +699,21 @@ mod tests {
             session_id: "s1".to_string(),
             turn_id: "t1".to_string(),
             status: TurnCompleteStatus::Success,
-            duration_ms: 14_999,
+            duration_ms: 2_500,
         });
-        assert!(build_desktop_notification(&short_turn, &with_threshold, true).is_none());
+        let notif = build_desktop_notification(&short_turn, &with_legacy_threshold, true)
+            .expect("completed task toast ignores legacy threshold");
+        assert_eq!(notif.title, "Gemini Code: Task completed");
+        assert_eq!(notif.body, "Finished in 2s. Ready for your next prompt.");
 
-        // Long successful turn at/above threshold notifies
+        // Long successful turn notifies with formatted minutes/seconds
         let long_turn = CoreEvent::TurnComplete(TurnCompleteEvent {
             session_id: "s1".to_string(),
             turn_id: "t2".to_string(),
             status: TurnCompleteStatus::Success,
             duration_ms: 75_000,
         });
-        let notif = build_desktop_notification(&long_turn, &with_threshold, true)
+        let notif = build_desktop_notification(&long_turn, &prefs, true)
             .expect("long turn toast");
         assert_eq!(notif.title, "Gemini Code: Task completed");
         assert_eq!(notif.body, "Finished in 1m 15s. Ready for your next prompt.");

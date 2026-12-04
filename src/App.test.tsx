@@ -561,7 +561,7 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(container.textContent).toContain("Sessao retomada sem historico reproduzivel no agy.");
   });
 
-  it("configures Windows notification preferences, threshold presets, and test toast in Settings", async () => {
+  it("configures Windows notification preferences without turn threshold and sends test toast in Settings", async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -580,18 +580,20 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     });
 
     expect(container.textContent).toContain("Notificacoes (Windows)");
-    expect(container.textContent).toContain("TEMPO MINIMO DO TURNO");
+    expect(container.textContent).toContain("Aguardando aprovacao");
+    expect(container.textContent).toContain("Tarefa concluida");
+    expect(container.textContent).not.toContain("TEMPO MINIMO DO TURNO");
 
-    const preset30 = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "30s"
-    ) as HTMLButtonElement | undefined;
-    expect(preset30).toBeTruthy();
+    const taskSwitch = container.querySelector(
+      'button[role="switch"][aria-label="Notificar ao concluir tarefa"]'
+    ) as HTMLButtonElement | null;
+    expect(taskSwitch?.getAttribute("aria-checked")).toBe("true");
 
     await act(async () => {
-      preset30?.click();
+      taskSwitch?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(preset30?.getAttribute("aria-pressed")).toBe("true");
+    expect(taskSwitch?.getAttribute("aria-checked")).toBe("false");
 
     const testBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Testar notificacao")
@@ -605,7 +607,7 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     expect(container.textContent).toContain("Toast enviado");
 
     const masterSwitch = container.querySelector(
-      'button[role="switch"][aria-label="Ativar notificacoes nativas"]'
+      'button[role="switch"][aria-label="Ativar notificacoes"]'
     ) as HTMLButtonElement | null;
     expect(masterSwitch?.getAttribute("aria-checked")).toBe("true");
 
