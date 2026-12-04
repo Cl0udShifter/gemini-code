@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type {
   AgyHealthStatus,
+  ModelOption,
   NotificationPreferences,
   UpdateStatus,
 } from "../lib/ipc";
@@ -10,6 +11,7 @@ import { NotificationsSettingsSection } from "./NotificationsSettingsSection";
 
 interface SettingsPanelProps {
   health: AgyHealthStatus | null;
+  models: ModelOption[];
   binaryOverride: string;
   checkingHealth: boolean;
   updateStatus: UpdateStatus | null;
@@ -40,6 +42,7 @@ const SHORTCUTS = [
 
 export function SettingsPanel({
   health,
+  models,
   binaryOverride,
   checkingHealth,
   updateStatus,
@@ -254,7 +257,7 @@ export function SettingsPanel({
         />
 
         {/* Section 4: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}
-        <CliSettingsSection />
+        <CliSettingsSection models={models} />
 
         {/* Section 4: Keyboard Shortcuts */}
         <section

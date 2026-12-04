@@ -219,6 +219,7 @@ export function App() {
           {ctrl.activeView === "settings" ? (
             <SettingsPanel
               health={ctrl.health}
+              models={ctrl.models}
               binaryOverride={ctrl.binaryOverride}
               checkingHealth={ctrl.checkingHealth}
               updateStatus={ctrl.updateStatus}

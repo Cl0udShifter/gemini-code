@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  EFFORT_LEVELS,
   EXECUTION_MODES,
   readCliSettings,
   updateCliSettings,
   type CliSettingsDocument,
   type ErrorPayload,
+  type ModelOption,
 } from "../lib/ipc";
 import { describeError, normalizeUnknownError } from "../lib/errors";
 
-const MANAGED_KEYS = new Set(["defaultModel", "defaultEffort", "defaultMode", "autoCompact"]);
+const MANAGED_KEYS = new Set(["defaultModel", "defaultMode", "autoCompact"]);
 
-export function CliSettingsSection() {
+interface CliSettingsSectionProps {
+  models: ModelOption[];
+}
+
+export function CliSettingsSection({ models }: CliSettingsSectionProps) {
   const [doc, setDoc] = useState<CliSettingsDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -20,7 +24,6 @@ export function CliSettingsSection() {
 
   // Structured common fields
   const [defaultModel, setDefaultModel] = useState("");
-  const [defaultEffort, setDefaultEffort] = useState("");
   const [defaultMode, setDefaultMode] = useState("");
   const [autoCompact, setAutoCompact] = useState<boolean>(false);
 
@@ -32,7 +35,6 @@ export function CliSettingsSection() {
     setDoc(loaded);
     const s = loaded.settings;
     setDefaultModel(typeof s.defaultModel === "string" ? s.defaultModel : "");
-    setDefaultEffort(typeof s.defaultEffort === "string" ? s.defaultEffort : "");
     setDefaultMode(typeof s.defaultMode === "string" ? s.defaultMode : "");
     setAutoCompact(typeof s.autoCompact === "boolean" ? s.autoCompact : false);
   }, []);
@@ -95,7 +97,6 @@ export function CliSettingsSection() {
     try {
       const patch: Record<string, unknown> = { autoCompact };
       if (defaultModel.trim()) patch.defaultModel = defaultModel.trim();
-      if (defaultEffort.trim()) patch.defaultEffort = defaultEffort.trim();
       if (defaultMode.trim()) patch.defaultMode = defaultMode.trim();
 
       const updated = await updateCliSettings(patch);
@@ -140,7 +141,7 @@ export function CliSettingsSection() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 id="cli-settings-heading" className="m-0 text-[13.5px] font-semibold">
-              CLI Settings (agy)
+              CLI Settings
             </h2>
             {doc ? (
               <span
@@ -203,29 +204,21 @@ export function CliSettingsSection() {
 
       {/* Structured common fields */}
       <form onSubmit={(e) => void handleSaveStructured(e)} className="space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="space-y-1 text-[12px]" style={{ color: "var(--fg-muted)" }}>
             <span>defaultModel</span>
-            <input
-              type="text"
+            <select
               value={defaultModel}
               onChange={(e) => setDefaultModel(e.target.value)}
-              placeholder="gemini-2.5-pro"
-              className="tui-field w-full h-[30px] px-2.5"
-            />
-          </label>
-
-          <label className="space-y-1 text-[12px]" style={{ color: "var(--fg-muted)" }}>
-            <span>defaultEffort</span>
-            <select
-              value={defaultEffort}
-              onChange={(e) => setDefaultEffort(e.target.value)}
               className="tui-field w-full h-[30px] px-2"
             >
               <option value="">(padrao do agy)</option>
-              {EFFORT_LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {lvl}
+              {defaultModel && !models.some((m) => m.id === defaultModel) ? (
+                <option value={defaultModel}>{defaultModel}</option>
+              ) : null}
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
                 </option>
               ))}
             </select>

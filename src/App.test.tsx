@@ -215,7 +215,14 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
       cfgBtn?.click();
       await new Promise((r) => setTimeout(r, 60));
     });
-    expect(container.textContent).toContain("CLI Settings (agy)");
+    expect(container.textContent).toContain("CLI Settings");
+    expect(container.textContent).not.toContain("CLI Settings (agy)");
+    const cliLabels = Array.from(container.querySelectorAll("label"));
+    expect(cliLabels.some((l) => l.textContent?.includes("defaultEffort"))).toBe(false);
+    const defaultModelLabel = cliLabels.find((l) =>
+      l.textContent?.includes("defaultModel")
+    );
+    expect(defaultModelLabel?.querySelector("select")).toBeTruthy();
     expect(container.textContent).toContain("trustedWorkspaces");
   });
 
