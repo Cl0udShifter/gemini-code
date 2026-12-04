@@ -4,6 +4,7 @@ pub mod core;
 pub mod error;
 pub mod notifications;
 pub mod storage;
+pub mod workspace_files;
 
 use std::sync::Arc;
 
@@ -155,7 +156,10 @@ pub fn run() {
             commands::list_active_sessions,
             commands::get_pane_layout,
             commands::save_pane_layout,
-            commands::read_text_file
+            commands::read_text_file,
+            commands::list_workspace_dir,
+            commands::search_workspace_files,
+            commands::read_workspace_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

@@ -17,14 +17,17 @@ import {
   previewListModels,
   previewListPlugins,
   previewListSessions,
+  previewListWorkspaceDir,
   previewListWorkspaces,
   previewPinSession,
   previewReadCliSettings,
   previewReadTextFile,
+  previewReadWorkspaceFile,
   previewRemoveWorkspace,
   previewRenameSession,
   previewRespondPermission,
   previewSavePaneLayout,
+  previewSearchWorkspaceFiles,
   previewSendPrompt,
   previewSendTestNotification,
   previewSetNotificationPreferences,
@@ -327,6 +330,41 @@ export interface MultiPaneLayout {
   panes: PaneDescriptor[];
   colRatios: number[];
   rowRatios: number[];
+}
+
+export interface WorkspaceDirEntry {
+  name: string;
+  relativePath: string;
+  isDir: boolean;
+  sizeBytes: number | null;
+  extension: string | null;
+  hidden: boolean;
+}
+
+export interface WorkspaceFileMatch {
+  relativePath: string;
+  name: string;
+  extension: string | null;
+  score: number;
+}
+
+export type WorkspaceFileKind = "text" | "markdown" | "json" | "image" | "binary";
+
+export interface WorkspaceFileContent {
+  workspacePath: string;
+  relativePath: string;
+  absolutePath: string;
+  name: string;
+  extension: string | null;
+  kind: WorkspaceFileKind;
+  language: string;
+  mimeType: string;
+  sizeBytes: number;
+  lineCount: number | null;
+  truncated: boolean;
+  textContent: string | null;
+  dataBase64: string | null;
+  requestedLine: number | null;
 }
 
 export interface TextDeltaEvent {
@@ -804,6 +842,41 @@ export async function savePaneLayout(
 export async function readTextFile(path: string): Promise<string> {
   if (!isTauriRuntime()) return previewReadTextFile(path);
   return invoke<string>("read_text_file", { path });
+}
+
+export async function listWorkspaceDir(
+  workspacePath: string,
+  relativePath?: string | null
+): Promise<WorkspaceDirEntry[]> {
+  if (!isTauriRuntime()) return previewListWorkspaceDir(workspacePath, relativePath);
+  return invoke<WorkspaceDirEntry[]>("list_workspace_dir", {
+    workspacePath,
+    relativePath: relativePath ?? null,
+  });
+}
+
+export async function searchWorkspaceFiles(
+  workspacePath: string,
+  query: string,
+  limit?: number
+): Promise<WorkspaceFileMatch[]> {
+  if (!isTauriRuntime()) return previewSearchWorkspaceFiles(workspacePath, query, limit);
+  return invoke<WorkspaceFileMatch[]>("search_workspace_files", {
+    workspacePath,
+    query,
+    limit: limit ?? null,
+  });
+}
+
+export async function readWorkspaceFile(
+  workspacePath: string,
+  filePath: string
+): Promise<WorkspaceFileContent> {
+  if (!isTauriRuntime()) return previewReadWorkspaceFile(workspacePath, filePath);
+  return invoke<WorkspaceFileContent>("read_workspace_file", {
+    workspacePath,
+    filePath,
+  });
 }
 
 export async function subscribeCoreEvents(

@@ -663,6 +663,55 @@ pub struct MultiPaneLayout {
     pub row_ratios: Vec<f64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDirEntry {
+    pub name: String,
+    pub relative_path: String,
+    pub is_dir: bool,
+    pub size_bytes: Option<u64>,
+    pub extension: Option<String>,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileMatch {
+    pub relative_path: String,
+    pub name: String,
+    pub extension: Option<String>,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceFileKind {
+    Text,
+    Markdown,
+    Json,
+    Image,
+    Binary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileContent {
+    pub workspace_path: String,
+    pub relative_path: String,
+    pub absolute_path: String,
+    pub name: String,
+    pub extension: Option<String>,
+    pub kind: WorkspaceFileKind,
+    pub language: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub line_count: Option<u32>,
+    pub truncated: bool,
+    pub text_content: Option<String>,
+    pub data_base64: Option<String>,
+    pub requested_line: Option<u32>,
+}
+
 impl Default for MultiPaneLayout {
     fn default() -> Self {
         Self {

@@ -24,6 +24,9 @@ import type {
   TurnCompleteEvent,
   UsageUpdateEvent,
   Workspace,
+  WorkspaceDirEntry,
+  WorkspaceFileContent,
+  WorkspaceFileMatch,
 } from "./ipc";
 
 // Strictly isolated browser preview harness: only executes when `window.__TAURI_INTERNALS__`
@@ -911,4 +914,79 @@ export async function previewReadTextFile(path: string): Promise<string> {
     "    None",
     "}",
   ].join("\n");
+}
+
+const PREVIEW_WORKSPACE_TREE: Record<string, WorkspaceDirEntry[]> = {
+  "": [
+    { name: "docs", relativePath: "docs", isDir: true, sizeBytes: null, extension: null, hidden: false },
+    { name: "src", relativePath: "src", isDir: true, sizeBytes: null, extension: null, hidden: false },
+    { name: "package.json", relativePath: "package.json", isDir: false, sizeBytes: 512, extension: "json", hidden: false },
+    { name: "README.md", relativePath: "README.md", isDir: false, sizeBytes: 240, extension: "md", hidden: false },
+  ],
+  src: [
+    { name: "App.tsx", relativePath: "src/App.tsx", isDir: false, sizeBytes: 1280, extension: "tsx", hidden: false },
+  ],
+  docs: [
+    { name: "core-contract.md", relativePath: "docs/core-contract.md", isDir: false, sizeBytes: 4096, extension: "md", hidden: false },
+  ],
+};
+
+export async function previewListWorkspaceDir(
+  _workspacePath: string,
+  relativePath?: string | null
+): Promise<WorkspaceDirEntry[]> {
+  const key = (relativePath ?? "").replace(/^[/\\]+|[/\\]+$/g, "");
+  return (PREVIEW_WORKSPACE_TREE[key] ?? []).map((e) => ({ ...e }));
+}
+
+export async function previewSearchWorkspaceFiles(
+  _workspacePath: string,
+  query: string,
+  limit = 50
+): Promise<WorkspaceFileMatch[]> {
+  const q = query.trim().toLowerCase();
+  const files = Object.values(PREVIEW_WORKSPACE_TREE)
+    .flat()
+    .filter((e) => !e.isDir);
+  return files
+    .filter((f) => !q || f.relativePath.toLowerCase().includes(q))
+    .slice(0, limit)
+    .map((f) => ({
+      relativePath: f.relativePath,
+      name: f.name,
+      extension: f.extension,
+      score: q ? 500 : 0,
+    }));
+}
+
+export async function previewReadWorkspaceFile(
+  workspacePath: string,
+  filePath: string
+): Promise<WorkspaceFileContent> {
+  const text = await previewReadTextFile(filePath);
+  const clean = filePath.replace(/#L\d+.*$/, "").replace(/:\d+(:\d+)?$/, "");
+  const name = clean.split(/[\\/]/).pop() ?? clean;
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : null;
+  const kind =
+    ext === "md" || ext === "markdown"
+      ? "markdown"
+      : ext === "json"
+        ? "json"
+        : "text";
+  return {
+    workspacePath,
+    relativePath: clean,
+    absolutePath: `${workspacePath}\\${clean.replace(/\//g, "\\")}`,
+    name,
+    extension: ext,
+    kind,
+    language: kind === "markdown" ? "markdown" : kind === "json" ? "json" : "tsx",
+    mimeType: "text/plain",
+    sizeBytes: text.length,
+    lineCount: text.split("\n").length,
+    truncated: false,
+    textContent: text,
+    dataBase64: null,
+    requestedLine: null,
+  };
 }

@@ -11,11 +11,13 @@ use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
     EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
     MultiPaneLayout, NotificationPreferences, PermissionDecision, PluginInfo,
-    SessionContextStatus, SessionState, SessionSummary, TokenUsage, Workspace,
+    SessionContextStatus, SessionState, SessionSummary, TokenUsage, Workspace, WorkspaceDirEntry,
+    WorkspaceFileContent, WorkspaceFileMatch,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::notifications;
 use crate::storage::AppStore;
+use crate::workspace_files;
 
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
 const MODELS_CACHE_KEY: &str = "agy_models_cache";
@@ -455,6 +457,61 @@ pub fn save_pane_layout(
     layout: MultiPaneLayout,
 ) -> Result<MultiPaneLayout, AppError> {
     store.save_pane_layout(&layout)
+}
+
+#[tauri::command]
+pub async fn list_workspace_dir(
+    workspace_path: String,
+    relative_path: Option<String>,
+) -> Result<Vec<WorkspaceDirEntry>, AppError> {
+    tokio::task::spawn_blocking(move || {
+        workspace_files::list_workspace_dir(&workspace_path, relative_path.as_deref())
+    })
+    .await
+    .map_err(|err| {
+        AppError::with_details(
+            ErrorCode::InvalidInput,
+            "Workspace directory listing task failed",
+            err.to_string(),
+        )
+    })?
+}
+
+#[tauri::command]
+pub async fn search_workspace_files(
+    workspace_path: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<WorkspaceFileMatch>, AppError> {
+    tokio::task::spawn_blocking(move || {
+        workspace_files::search_workspace_files(&workspace_path, &query, limit)
+    })
+    .await
+    .map_err(|err| {
+        AppError::with_details(
+            ErrorCode::InvalidInput,
+            "Workspace file search task failed",
+            err.to_string(),
+        )
+    })?
+}
+
+#[tauri::command]
+pub async fn read_workspace_file(
+    workspace_path: String,
+    file_path: String,
+) -> Result<WorkspaceFileContent, AppError> {
+    tokio::task::spawn_blocking(move || {
+        workspace_files::read_workspace_file(&workspace_path, &file_path)
+    })
+    .await
+    .map_err(|err| {
+        AppError::with_details(
+            ErrorCode::InvalidInput,
+            "Workspace file read task failed",
+            err.to_string(),
+        )
+    })?
 }
 
 const MAX_READ_TEXT_FILE_BYTES: usize = 512 * 1024;

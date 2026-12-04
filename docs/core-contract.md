@@ -260,6 +260,41 @@ export interface MultiPaneLayout {
   colRatios: number[]; // normalized fractions summing to 1.0 (min 0.15 per column)
   rowRatios: number[]; // normalized fractions summing to 1.0 (min 0.15 per row)
 }
+
+export interface WorkspaceDirEntry {
+  name: string;
+  relativePath: string; // POSIX `/` normalized path relative to workspace root
+  isDir: boolean;
+  sizeBytes: number | null;
+  extension: string | null; // lowercase without leading dot
+  hidden: boolean;
+}
+
+export interface WorkspaceFileMatch {
+  relativePath: string;
+  name: string;
+  extension: string | null;
+  score: number;
+}
+
+export type WorkspaceFileKind = "text" | "markdown" | "json" | "image" | "binary";
+
+export interface WorkspaceFileContent {
+  workspacePath: string;
+  relativePath: string;
+  absolutePath: string;
+  name: string;
+  extension: string | null;
+  kind: WorkspaceFileKind;
+  language: string; // syntax hint (e.g. "rust", "tsx", "markdown", "json", "image")
+  mimeType: string;
+  sizeBytes: number;
+  lineCount: number | null;
+  truncated: boolean; // true when text exceeds 2 MB or image exceeds 10 MB
+  textContent: string | null; // populated for text/markdown/json and <=2 MB svg
+  dataBase64: string | null; // populated for <=10 MB images (compatible with CSP data: URLs)
+  requestedLine: number | null; // parsed from optional `#L123` or `:123` suffix in filePath
+}
 ```
 
 ## 4. Error Contract
@@ -344,6 +379,9 @@ export interface ErrorPayload {
 | `list_active_sessions` | `void` | `SessionState[]` | Return all live ACP sessions currently running across workspaces/panes |
 | `get_pane_layout` | `void` | `MultiPaneLayout` | Read persisted multi-pane grid layout (`ui_pane_layout`) from SQLite with validated `1x1` default |
 | `save_pane_layout` | `{ layout: MultiPaneLayout }` | `MultiPaneLayout` | Validate pane IDs/capacity, normalize split divider ratios (min 15%, sum 1.0), and persist multi-pane layout in SQLite |
+| `list_workspace_dir` | `{ workspacePath: string, relativePath?: string \| null }` | `WorkspaceDirEntry[]` | Lazily list a directory inside `workspacePath` (directories first, alphabetical; blocks `../` path traversal with `INVALID_INPUT`) |
+| `search_workspace_files` | `{ workspacePath: string, query: string, limit?: number }` | `WorkspaceFileMatch[]` | Fuzzy-search workspace files for Quick Open (`Ctrl+P`), skipping heavy directories (`.git`, `node_modules`, `target`, `dist`, `build`, `.venv`) |
+| `read_workspace_file` | `{ workspacePath: string, filePath: string }` | `WorkspaceFileContent` | Read a file inside `workspacePath` (accepts relative/absolute paths and `#L123` / `:123` line anchors) with 2 MB text / 10 MB image guards, base64 image encoding, binary detection, and language/kind classification |
 | `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
 
 ## 6. Tauri Events (Core -> UI)
