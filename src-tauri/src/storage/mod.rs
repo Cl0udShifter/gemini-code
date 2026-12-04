@@ -5,12 +5,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use crate::core::{
-    now_unix_ms, LocalFamilyUsage, ModelFamily, NotificationPreferences, SessionSummary, TokenUsage,
-    Workspace,
+    now_unix_ms, LocalFamilyUsage, ModelFamily, MultiPaneLayout, NotificationPreferences,
+    SessionSummary, TokenUsage, Workspace,
 };
 use crate::error::{AppError, ErrorCode};
 
 pub const NOTIFICATION_PREFS_KEY: &str = "ui_notification_preferences";
+pub const PANE_LAYOUT_PREF_KEY: &str = "ui_pane_layout";
 
 const DEFAULT_UNTITLED_SESSION_TITLE: &str = "Nova sessao";
 
@@ -161,6 +162,30 @@ impl AppStore {
         })?;
         self.set_preference(NOTIFICATION_PREFS_KEY, &json)?;
         Ok(prefs.clone())
+    }
+
+    pub fn get_pane_layout(&self) -> Result<MultiPaneLayout, AppError> {
+        let Some(raw) = self.get_preference(PANE_LAYOUT_PREF_KEY)? else {
+            return Ok(MultiPaneLayout::default());
+        };
+        let parsed = serde_json::from_str::<MultiPaneLayout>(&raw)
+            .ok()
+            .and_then(|layout| layout.validated().ok())
+            .unwrap_or_default();
+        Ok(parsed)
+    }
+
+    pub fn save_pane_layout(&self, layout: &MultiPaneLayout) -> Result<MultiPaneLayout, AppError> {
+        let normalized = layout.clone().validated()?;
+        let json = serde_json::to_string(&normalized).map_err(|err| {
+            AppError::with_details(
+                ErrorCode::InvalidInput,
+                "Failed to serialize multi-pane layout",
+                err.to_string(),
+            )
+        })?;
+        self.set_preference(PANE_LAYOUT_PREF_KEY, &json)?;
+        Ok(normalized)
     }
 
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, AppError> {
@@ -1010,5 +1035,52 @@ mod tests {
         assert_eq!(updated.input_tokens, 13_900);
         assert_eq!(updated.output_tokens, 386);
         assert_eq!(updated.cache_read_tokens, 4_500);
+    }
+
+    #[test]
+    fn roundtrips_multi_pane_layout_in_sqlite() {
+        use crate::core::{LayoutPreset, PaneContent, PaneDescriptor};
+
+        let store = AppStore::open_in_memory().unwrap();
+        let default_layout = store.get_pane_layout().unwrap();
+        assert_eq!(default_layout, MultiPaneLayout::default());
+
+        let custom = MultiPaneLayout {
+            preset: LayoutPreset::Triple,
+            active_pane_id: "p2".to_string(),
+            panes: vec![
+                PaneDescriptor {
+                    id: "p1".to_string(),
+                    content: PaneContent::Chat {
+                        workspace_path: Some("C:\\ws-1".to_string()),
+                        conversation_id: Some("conv-1".to_string()),
+                    },
+                },
+                PaneDescriptor {
+                    id: "p2".to_string(),
+                    content: PaneContent::File {
+                        workspace_path: Some("C:\\ws-1".to_string()),
+                        file_path: "src/App.tsx".to_string(),
+                        line: Some(10),
+                    },
+                },
+                PaneDescriptor {
+                    id: "p3".to_string(),
+                    content: PaneContent::Preview {
+                        workspace_path: Some("C:\\ws-2".to_string()),
+                        file_path: "README.md".to_string(),
+                        title: Some("README".to_string()),
+                    },
+                },
+            ],
+            col_ratios: vec![0.4, 0.3, 0.3],
+            row_ratios: vec![1.0],
+        };
+
+        let saved = store.save_pane_layout(&custom).unwrap();
+        assert_eq!(saved.preset, LayoutPreset::Triple);
+        assert_eq!(saved.panes.len(), 3);
+        let reloaded = store.get_pane_layout().unwrap();
+        assert_eq!(reloaded, saved);
     }
 }

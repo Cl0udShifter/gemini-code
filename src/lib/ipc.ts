@@ -8,8 +8,10 @@ import {
   previewCloseSession,
   previewDeleteSession,
   previewGetNotificationPreferences,
+  previewGetPaneLayout,
   previewGetPreference,
   previewGetSessionHistory,
+  previewListActiveSessions,
   previewListAgents,
   previewListMcpServers,
   previewListModels,
@@ -21,6 +23,7 @@ import {
   previewRemoveWorkspace,
   previewRenameSession,
   previewRespondPermission,
+  previewSavePaneLayout,
   previewSendPrompt,
   previewSendTestNotification,
   previewSetNotificationPreferences,
@@ -55,6 +58,7 @@ export const PREF_KEYS = {
   DEFAULT_EFFORT: "ui_default_effort",
   DEFAULT_MODE: "ui_default_mode",
   NOTIFICATION_PREFERENCES: "ui_notification_preferences",
+  PANE_LAYOUT: "ui_pane_layout",
 } as const;
 
 export type ErrorCode =
@@ -282,6 +286,46 @@ export interface NotificationPreferences {
   notifyOnPermission: boolean;
   notifyOnLongTurn: boolean;
   longTurnThresholdMs: number;
+}
+
+export type LayoutPreset = "1x1" | "2x1" | "3x1" | "2x2";
+
+export type PaneContent =
+  | {
+      kind: "chat";
+      workspacePath: string | null;
+      conversationId: string | null;
+    }
+  | {
+      kind: "file";
+      workspacePath: string | null;
+      filePath: string;
+      line: number | null;
+    }
+  | {
+      kind: "diff";
+      workspacePath: string | null;
+      filePath: string;
+      title: string | null;
+    }
+  | {
+      kind: "preview";
+      workspacePath: string | null;
+      filePath: string;
+      title: string | null;
+    };
+
+export interface PaneDescriptor {
+  id: string;
+  content: PaneContent;
+}
+
+export interface MultiPaneLayout {
+  preset: LayoutPreset;
+  activePaneId: string;
+  panes: PaneDescriptor[];
+  colRatios: number[];
+  rowRatios: number[];
 }
 
 export interface TextDeltaEvent {
@@ -737,6 +781,23 @@ export async function setNotificationPreferences(
 export async function sendTestNotification(): Promise<void> {
   if (!isTauriRuntime()) return previewSendTestNotification();
   return invoke<void>("send_test_notification");
+}
+
+export async function listActiveSessions(): Promise<SessionState[]> {
+  if (!isTauriRuntime()) return previewListActiveSessions();
+  return invoke<SessionState[]>("list_active_sessions");
+}
+
+export async function getPaneLayout(): Promise<MultiPaneLayout> {
+  if (!isTauriRuntime()) return previewGetPaneLayout();
+  return invoke<MultiPaneLayout>("get_pane_layout");
+}
+
+export async function savePaneLayout(
+  layout: MultiPaneLayout
+): Promise<MultiPaneLayout> {
+  if (!isTauriRuntime()) return previewSavePaneLayout(layout);
+  return invoke<MultiPaneLayout>("save_pane_layout", { layout });
 }
 
 export async function subscribeCoreEvents(

@@ -151,7 +151,10 @@ pub fn run() {
             commands::compact_session,
             commands::get_notification_preferences,
             commands::set_notification_preferences,
-            commands::send_test_notification
+            commands::send_test_notification,
+            commands::list_active_sessions,
+            commands::get_pane_layout,
+            commands::save_pane_layout
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

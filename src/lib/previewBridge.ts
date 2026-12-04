@@ -7,6 +7,7 @@ import type {
   HistoryItem,
   McpServerInfo,
   ModelOption,
+  MultiPaneLayout,
   NotificationPreferences,
   PermissionDecision,
   PermissionRequest,
@@ -832,4 +833,49 @@ export async function previewSetNotificationPreferences(
 
 export async function previewSendTestNotification(): Promise<void> {
   // No-op in browser preview
+}
+
+let previewPaneLayout: MultiPaneLayout = {
+  preset: "1x1",
+  activePaneId: "pane-1",
+  panes: [
+    {
+      id: "pane-1",
+      content: {
+        kind: "chat",
+        workspacePath: null,
+        conversationId: null,
+      },
+    },
+  ],
+  colRatios: [1],
+  rowRatios: [1],
+};
+
+export async function previewListActiveSessions(): Promise<SessionState[]> {
+  return activeSession ? [{ ...activeSession }] : [];
+}
+
+export async function previewGetPaneLayout(): Promise<MultiPaneLayout> {
+  return {
+    ...previewPaneLayout,
+    panes: previewPaneLayout.panes.map((p) => ({
+      ...p,
+      content: { ...p.content },
+    })),
+    colRatios: [...previewPaneLayout.colRatios],
+    rowRatios: [...previewPaneLayout.rowRatios],
+  };
+}
+
+export async function previewSavePaneLayout(
+  layout: MultiPaneLayout
+): Promise<MultiPaneLayout> {
+  previewPaneLayout = {
+    ...layout,
+    panes: layout.panes.map((p) => ({ ...p, content: { ...p.content } })),
+    colRatios: [...layout.colRatios],
+    rowRatios: [...layout.rowRatios],
+  };
+  return previewGetPaneLayout();
 }

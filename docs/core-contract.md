@@ -239,6 +239,27 @@ export interface NotificationPreferences {
   notifyOnLongTurn: boolean; // default: true (notifies when AI finishes a task with success/error and waits for next prompt; cancelled turns never notify)
   longTurnThresholdMs: number; // default: 0 (notify on any completed turn; set > 0 to only notify long turns)
 }
+
+export type LayoutPreset = "1x1" | "2x1" | "3x1" | "2x2";
+
+export type PaneContent =
+  | { kind: "chat"; workspacePath: string | null; conversationId: string | null }
+  | { kind: "file"; workspacePath: string | null; filePath: string; line: number | null }
+  | { kind: "diff"; workspacePath: string | null; filePath: string; title: string | null }
+  | { kind: "preview"; workspacePath: string | null; filePath: string; title: string | null };
+
+export interface PaneDescriptor {
+  id: string;
+  content: PaneContent;
+}
+
+export interface MultiPaneLayout {
+  preset: LayoutPreset; // default: "1x1"
+  activePaneId: string;
+  panes: PaneDescriptor[]; // 1..preset capacity, unique non-empty ids
+  colRatios: number[]; // normalized fractions summing to 1.0 (min 0.15 per column)
+  rowRatios: number[]; // normalized fractions summing to 1.0 (min 0.15 per row)
+}
 ```
 
 ## 4. Error Contract
@@ -320,6 +341,9 @@ export interface ErrorPayload {
 | `get_notification_preferences` | `void` | `NotificationPreferences` | Read Windows desktop notification preferences from SQLite (`ui_notification_preferences`) with defaults |
 | `set_notification_preferences` | `{ preferences: NotificationPreferences }` | `NotificationPreferences` | Persist Windows desktop notification preferences in SQLite |
 | `send_test_notification` | `void` | `void` | Register the Windows AUMID (`HKCU\Software\Classes\AppUserModelId\com.cl0udshifter.gemini-code`) and synchronously send a native WinRT test toast regardless of window focus |
+| `list_active_sessions` | `void` | `SessionState[]` | Return all live ACP sessions currently running across workspaces/panes |
+| `get_pane_layout` | `void` | `MultiPaneLayout` | Read persisted multi-pane grid layout (`ui_pane_layout`) from SQLite with validated `1x1` default |
+| `save_pane_layout` | `{ layout: MultiPaneLayout }` | `MultiPaneLayout` | Validate pane IDs/capacity, normalize split divider ratios (min 15%, sum 1.0), and persist multi-pane layout in SQLite |
 
 ## 6. Tauri Events (Core -> UI)
 

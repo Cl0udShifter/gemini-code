@@ -579,6 +579,164 @@ pub struct SessionTitleUpdatedEvent {
     pub auto_generated: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LayoutPreset {
+    #[default]
+    #[serde(rename = "1x1")]
+    Single,
+    #[serde(rename = "2x1")]
+    Double,
+    #[serde(rename = "3x1")]
+    Triple,
+    #[serde(rename = "2x2")]
+    Quad,
+}
+
+impl LayoutPreset {
+    pub fn max_panes(self) -> usize {
+        match self {
+            Self::Single => 1,
+            Self::Double => 2,
+            Self::Triple => 3,
+            Self::Quad => 4,
+        }
+    }
+
+    pub fn expected_columns(self) -> usize {
+        match self {
+            Self::Single => 1,
+            Self::Double | Self::Quad => 2,
+            Self::Triple => 3,
+        }
+    }
+
+    pub fn expected_rows(self) -> usize {
+        match self {
+            Self::Single | Self::Double | Self::Triple => 1,
+            Self::Quad => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PaneContent {
+    #[serde(rename_all = "camelCase")]
+    Chat {
+        workspace_path: Option<String>,
+        conversation_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    File {
+        workspace_path: Option<String>,
+        file_path: String,
+        line: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Diff {
+        workspace_path: Option<String>,
+        file_path: String,
+        title: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Preview {
+        workspace_path: Option<String>,
+        file_path: String,
+        title: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneDescriptor {
+    pub id: String,
+    pub content: PaneContent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiPaneLayout {
+    pub preset: LayoutPreset,
+    pub active_pane_id: String,
+    pub panes: Vec<PaneDescriptor>,
+    pub col_ratios: Vec<f64>,
+    pub row_ratios: Vec<f64>,
+}
+
+impl Default for MultiPaneLayout {
+    fn default() -> Self {
+        Self {
+            preset: LayoutPreset::Single,
+            active_pane_id: "pane-1".to_string(),
+            panes: vec![PaneDescriptor {
+                id: "pane-1".to_string(),
+                content: PaneContent::Chat {
+                    workspace_path: None,
+                    conversation_id: None,
+                },
+            }],
+            col_ratios: vec![1.0],
+            row_ratios: vec![1.0],
+        }
+    }
+}
+
+impl MultiPaneLayout {
+    pub fn validated(mut self) -> Result<Self, crate::error::AppError> {
+        use std::collections::HashSet;
+
+        if self.panes.is_empty() {
+            return Err(crate::error::AppError::new(
+                ErrorCode::InvalidInput,
+                "Multi-pane layout must contain at least one pane",
+            ));
+        }
+        let max_panes = self.preset.max_panes();
+        if self.panes.len() > max_panes {
+            return Err(crate::error::AppError::with_details(
+                ErrorCode::InvalidInput,
+                "Pane count exceeds selected layout preset capacity",
+                format!("{} panes > max {max_panes}", self.panes.len()),
+            ));
+        }
+
+        let mut seen = HashSet::new();
+        for pane in &mut self.panes {
+            let trimmed = pane.id.trim().to_string();
+            if trimmed.is_empty() || !seen.insert(trimmed.clone()) {
+                return Err(crate::error::AppError::new(
+                    ErrorCode::InvalidInput,
+                    "Pane IDs must be non-empty and unique",
+                ));
+            }
+            pane.id = trimmed;
+        }
+
+        if !self.panes.iter().any(|p| p.id == self.active_pane_id) {
+            self.active_pane_id = self.panes[0].id.clone();
+        }
+
+        self.col_ratios = normalize_split_ratios(&self.col_ratios, self.preset.expected_columns());
+        self.row_ratios = normalize_split_ratios(&self.row_ratios, self.preset.expected_rows());
+
+        Ok(self)
+    }
+}
+
+fn normalize_split_ratios(raw: &[f64], expected_len: usize) -> Vec<f64> {
+    if expected_len <= 1 {
+        return vec![1.0];
+    }
+    if raw.len() != expected_len || raw.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+        return vec![1.0 / expected_len as f64; expected_len];
+    }
+    let min_ratio = 0.15_f64;
+    let sum: f64 = raw.iter().sum();
+    let clamped: Vec<f64> = raw.iter().map(|v| (*v / sum).max(min_ratio)).collect();
+    let clamped_sum: f64 = clamped.iter().sum();
+    clamped.into_iter().map(|v| v / clamped_sum).collect()
+}
+
 pub const MAX_AUTO_TITLE_CHARS: usize = 60;
 
 /// Derives a clean, human-readable session title from a user's first prompt.
@@ -866,5 +1024,98 @@ mod tests {
             sanitize_acp_title("  Fix   Windows toast AUMID  "),
             Some("Fix Windows toast AUMID".to_string())
         );
+    }
+
+    #[test]
+    fn validates_and_normalizes_multi_pane_layouts() {
+        let default_layout = MultiPaneLayout::default().validated().unwrap();
+        assert_eq!(default_layout.preset, LayoutPreset::Single);
+        assert_eq!(default_layout.col_ratios, vec![1.0]);
+        assert_eq!(default_layout.row_ratios, vec![1.0]);
+
+        // Quad layout with mixed pane kinds, stale active_pane_id, and unnormalized ratios
+        let quad = MultiPaneLayout {
+            preset: LayoutPreset::Quad,
+            active_pane_id: "missing-pane".to_string(),
+            panes: vec![
+                PaneDescriptor {
+                    id: "p1".to_string(),
+                    content: PaneContent::Chat {
+                        workspace_path: Some("C:\\ws-a".to_string()),
+                        conversation_id: Some("conv-1".to_string()),
+                    },
+                },
+                PaneDescriptor {
+                    id: "p2".to_string(),
+                    content: PaneContent::Chat {
+                        workspace_path: Some("C:\\ws-b".to_string()),
+                        conversation_id: None,
+                    },
+                },
+                PaneDescriptor {
+                    id: "p3".to_string(),
+                    content: PaneContent::File {
+                        workspace_path: Some("C:\\ws-a".to_string()),
+                        file_path: "src/main.rs".to_string(),
+                        line: Some(42),
+                    },
+                },
+                PaneDescriptor {
+                    id: "p4".to_string(),
+                    content: PaneContent::Diff {
+                        workspace_path: Some("C:\\ws-a".to_string()),
+                        file_path: "src/lib.rs".to_string(),
+                        title: Some("lib.rs diff".to_string()),
+                    },
+                },
+            ],
+            col_ratios: vec![0.02, 0.98],
+            row_ratios: vec![2.0, 2.0],
+        }
+        .validated()
+        .unwrap();
+
+        assert_eq!(quad.active_pane_id, "p1");
+        assert_eq!(quad.col_ratios.len(), 2);
+        assert!(quad.col_ratios[0] >= 0.13);
+        assert!((quad.col_ratios.iter().sum::<f64>() - 1.0).abs() < 1e-6);
+        assert!((quad.row_ratios[0] - 0.5).abs() < 1e-6);
+
+        // Triple layout rejects 4 panes
+        let overflow = MultiPaneLayout {
+            preset: LayoutPreset::Triple,
+            ..quad.clone()
+        }
+        .validated()
+        .unwrap_err();
+        assert_eq!(overflow.to_payload().code, ErrorCode::InvalidInput);
+
+        // Duplicate pane IDs rejected
+        let dup = MultiPaneLayout {
+            preset: LayoutPreset::Double,
+            active_pane_id: "p1".to_string(),
+            panes: vec![
+                PaneDescriptor {
+                    id: "p1".to_string(),
+                    content: PaneContent::Chat {
+                        workspace_path: None,
+                        conversation_id: None,
+                    },
+                },
+                PaneDescriptor {
+                    id: "p1".to_string(),
+                    content: PaneContent::Preview {
+                        workspace_path: None,
+                        file_path: "README.md".to_string(),
+                        title: None,
+                    },
+                },
+            ],
+            col_ratios: vec![0.5, 0.5],
+            row_ratios: vec![1.0],
+        }
+        .validated()
+        .unwrap_err();
+        assert_eq!(dup.to_payload().code, ErrorCode::InvalidInput);
     }
 }

@@ -679,7 +679,9 @@ impl SessionManager {
         let session_clone = Arc::clone(&session);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
-            if session_clone.active_turn_id.read().await.is_some() {
+            if session_clone.active_turn_id.read().await.is_some()
+                && session_clone.worker.sessions_by_acp_id.read().await.len() <= 1
+            {
                 session_clone.worker.kill().await;
             }
         });
@@ -789,6 +791,24 @@ impl SessionManager {
     ) -> Result<Vec<HistoryItem>, AppError> {
         let session = self.get_session(session_id).await?;
         Ok(session.snapshot_history().await)
+    }
+
+    pub async fn list_active_sessions(&self) -> Vec<SessionState> {
+        let active: Vec<Arc<ActiveSession>> =
+            self.sessions.read().await.values().cloned().collect();
+        let mut states = Vec::with_capacity(active.len());
+        for session in active {
+            if session.worker.is_alive() {
+                states.push(session.state.read().await.clone());
+            }
+        }
+        states.sort_by(|a, b| {
+            a.workspace_path
+                .cmp(&b.workspace_path)
+                .then_with(|| a.conversation_id.cmp(&b.conversation_id))
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        states
     }
 
     pub async fn compact_session(
@@ -1138,6 +1158,8 @@ mod tests {
 
         let err = mgr.get_session_history("missing-session").await.unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        assert!(mgr.list_active_sessions().await.is_empty());
 
         let err = mgr
             .compact_session("missing-session", None)

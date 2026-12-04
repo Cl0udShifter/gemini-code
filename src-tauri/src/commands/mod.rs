@@ -10,8 +10,8 @@ use crate::agy::session_manager::{
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
     EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
-    NotificationPreferences, PermissionDecision, PluginInfo, SessionContextStatus, SessionState,
-    SessionSummary, TokenUsage, Workspace,
+    MultiPaneLayout, NotificationPreferences, PermissionDecision, PluginInfo,
+    SessionContextStatus, SessionState, SessionSummary, TokenUsage, Workspace,
 };
 use crate::error::AppError;
 use crate::notifications;
@@ -435,4 +435,24 @@ pub fn send_test_notification(app: AppHandle) -> Result<(), AppError> {
         "Gemini Code",
         "Windows desktop notifications are enabled.",
     )
+}
+
+#[tauri::command]
+pub async fn list_active_sessions(
+    manager: State<'_, Arc<SessionManager>>,
+) -> Result<Vec<SessionState>, AppError> {
+    Ok(manager.list_active_sessions().await)
+}
+
+#[tauri::command]
+pub fn get_pane_layout(store: State<'_, Arc<AppStore>>) -> Result<MultiPaneLayout, AppError> {
+    store.get_pane_layout()
+}
+
+#[tauri::command]
+pub fn save_pane_layout(
+    store: State<'_, Arc<AppStore>>,
+    layout: MultiPaneLayout,
+) -> Result<MultiPaneLayout, AppError> {
+    store.save_pane_layout(&layout)
 }
