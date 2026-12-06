@@ -3,6 +3,7 @@ import {
   applyMentionInsertion,
   findActiveMentionTrigger,
   removeMentionToken,
+  stripMentionTrigger,
 } from "./mentions";
 
 describe("mentions parser helpers", () => {
@@ -48,6 +49,23 @@ describe("mentions parser helpers", () => {
     expect(atEnd).toEqual({
       nextText: "revise @src/App.tsx ",
       nextCaret: 20,
+    });
+  });
+
+  it("strips @query trigger cleanly when replaced by an atomic chip", () => {
+    expect(stripMentionTrigger("@mcp:shadcn", { start: 0, end: 11 })).toEqual({
+      nextText: "",
+      nextCaret: 0,
+    });
+    expect(stripMentionTrigger("revise @mcp:sha", { start: 7, end: 15 })).toEqual({
+      nextText: "revise ",
+      nextCaret: 7,
+    });
+    expect(
+      stripMentionTrigger("revise @mcp:sha agora", { start: 7, end: 15 })
+    ).toEqual({
+      nextText: "revise agora",
+      nextCaret: 7,
     });
   });
 

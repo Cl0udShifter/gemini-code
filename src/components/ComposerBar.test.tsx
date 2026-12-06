@@ -108,14 +108,15 @@ describe("ComposerBar @ mentions autocomplete", () => {
     expect(ruleOptions.length).toBe(1);
     expect(ruleOptions[0].textContent).toContain("AGENTS.md");
 
-    // Select via Enter
+    // Select via Enter: @ trigger is stripped from textarea and replaced by atomic chip above prompt
     await act(async () => {
       textarea.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       );
     });
 
-    expect(textarea.value).toBe("revise @rule:AGENTS.md ");
+    expect(textarea.value).toBe("revise ");
+    expect(container.querySelector('[data-mention-chip="true"]')).toBeTruthy();
     expect(container.textContent).toContain("RULE");
     expect(container.textContent).toContain("AGENTS.md");
 
@@ -127,7 +128,7 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
 
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith("revise @rule:AGENTS.md", [], [
+    expect(onSend).toHaveBeenCalledWith("revise", [], [
       {
         kind: "rule",
         target: "C:\\workspace\\gemini-code\\AGENTS.md",
@@ -169,14 +170,15 @@ describe("ComposerBar @ mentions autocomplete", () => {
 
     expect(container.querySelector('[role="listbox"]')).toBeTruthy();
 
-    // Select first candidate (App.tsx)
+    // Select first candidate (App.tsx): replaces @App with chip only
     const firstOpt = container.querySelector('[role="option"]') as HTMLButtonElement;
     expect(firstOpt).toBeTruthy();
     await act(async () => {
       firstOpt.click();
     });
 
-    expect(textarea.value).toBe("ver @src/App.tsx ");
+    expect(textarea.value).toBe("ver ");
+    expect(container.querySelector('[data-mention-chip="true"]')).toBeTruthy();
 
     // Remove chip
     const removeBtn = container.querySelector(
@@ -192,14 +194,30 @@ describe("ComposerBar @ mentions autocomplete", () => {
       container.querySelector('button[aria-label="Remover mencao App.tsx"]')
     ).toBeNull();
 
-    // Open again and dismiss via Escape
+    // Open again, verify ArrowDown scrolls highlighted option into view, then dismiss via Escape
     await act(async () => {
-      setNativeTextareaValue(textarea, "ver @mcp");
+      setNativeTextareaValue(textarea, "ver @");
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 90));
     });
-    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+    const options = Array.from(
+      container.querySelectorAll('[role="option"]')
+    ) as HTMLButtonElement[];
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    const scrollSpy = vi.fn();
+    options[1].scrollIntoView = scrollSpy;
+
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
 
     await act(async () => {
       textarea.dispatchEvent(

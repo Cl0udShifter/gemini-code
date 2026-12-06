@@ -9,11 +9,10 @@ import {
   type SessionState,
 } from "../lib/ipc";
 import {
-  applyMentionInsertion,
   findActiveMentionTrigger,
   MENTION_FILTER_TABS,
   MENTION_KIND_META,
-  removeMentionToken,
+  stripMentionTrigger,
 } from "../lib/mentions";
 import type { ComposerDraftInsert } from "../state/useAppController";
 import { isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
@@ -35,11 +34,6 @@ interface ComposerBarProps {
     mentions: PromptMention[]
   ) => Promise<void>;
   onCancel: () => void;
-}
-
-interface SelectedMentionItem {
-  mention: PromptMention;
-  insertText: string;
 }
 
 const SLASH_COMMANDS = [
@@ -68,7 +62,7 @@ export function ComposerBar({
   const [text, setText] = useState("");
   const [caretPos, setCaretPos] = useState(0);
   const [attachments, setAttachments] = useState<string[]>([]);
-  const [selectedMentions, setSelectedMentions] = useState<SelectedMentionItem[]>([]);
+  const [selectedMentions, setSelectedMentions] = useState<PromptMention[]>([]);
   const [sending, setSending] = useState(false);
 
   const [mentionKindFilter, setMentionKindFilter] = useState<"all" | MentionKind>("all");
@@ -80,6 +74,7 @@ export function ComposerBar({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastInsertIdRef = useRef<number | null>(null);
   const mentionReqSeqRef = useRef(0);
+  const mentionOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const effectiveWorkspace = workspacePath ?? session?.workspacePath ?? null;
 
@@ -151,13 +146,17 @@ export function ComposerBar({
     return () => clearTimeout(timer);
   }, [activeTrigger, effectiveWorkspace, mentionKindFilter, mentionMenuOpen]);
 
+  useEffect(() => {
+    if (!mentionMenuOpen || mentionCandidates.length === 0) return;
+    const optionEl = mentionOptionRefs.current[highlightedMentionIdx];
+    if (optionEl && typeof optionEl.scrollIntoView === "function") {
+      optionEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [highlightedMentionIdx, mentionCandidates.length, mentionMenuOpen]);
+
   const selectMentionCandidate = (candidate: MentionCandidate) => {
     if (!activeTrigger) return;
-    const { nextText, nextCaret } = applyMentionInsertion(
-      text,
-      activeTrigger,
-      candidate.insertText
-    );
+    const { nextText, nextCaret } = stripMentionTrigger(text, activeTrigger);
     setText(nextText);
     setCaretPos(nextCaret);
     setMentionKindFilter("all");
@@ -166,43 +165,35 @@ export function ComposerBar({
 
     setSelectedMentions((prev) => {
       const exists = prev.some(
-        (item) =>
-          item.mention.kind === candidate.kind && item.mention.target === candidate.id
+        (item) => item.kind === candidate.kind && item.target === candidate.id
       );
       if (exists) return prev;
       return [
         ...prev,
         {
-          mention: {
-            kind: candidate.kind,
-            target: candidate.id,
-            label: candidate.label,
-          },
-          insertText: candidate.insertText,
+          kind: candidate.kind,
+          target: candidate.id,
+          label: candidate.label,
         },
       ];
     });
 
     requestAnimationFrame(() => {
       const el = textareaRef.current;
-      if (el) {
+      if (el && el.value === nextText) {
         el.focus();
         el.setSelectionRange(nextCaret, nextCaret);
       }
     });
   };
 
-  const handleRemoveMention = (targetItem: SelectedMentionItem) => {
+  const handleRemoveMention = (targetItem: PromptMention) => {
     setSelectedMentions((prev) =>
       prev.filter(
         (item) =>
-          !(
-            item.mention.kind === targetItem.mention.kind &&
-            item.mention.target === targetItem.mention.target
-          )
+          !(item.kind === targetItem.kind && item.target === targetItem.target)
       )
     );
-    setText((prev) => removeMentionToken(prev, targetItem.insertText));
   };
 
   const submit = async () => {
@@ -217,7 +208,7 @@ export function ComposerBar({
     setSending(true);
     const toSend = trimmed;
     const filesToSend = [...attachments];
-    const mentionsToSend = selectedMentions.map((item) => item.mention);
+    const mentionsToSend = [...selectedMentions];
     setText("");
     setCaretPos(0);
     setAttachments([]);
@@ -485,6 +476,9 @@ export function ComposerBar({
                   return (
                     <button
                       key={`${candidate.kind}:${candidate.id}`}
+                      ref={(el) => {
+                        mentionOptionRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="option"
                       aria-selected={isHighlighted}
@@ -540,16 +534,18 @@ export function ComposerBar({
         {selectedMentions.length > 0 || attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 mb-2">
             {selectedMentions.map((item) => {
-              const meta = MENTION_KIND_META[item.mention.kind];
-              const chipLabel = item.mention.label || item.mention.target;
+              const meta = MENTION_KIND_META[item.kind];
+              const chipLabel = item.label || item.target;
               return (
                 <span
-                  key={`${item.mention.kind}:${item.mention.target}`}
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px]"
+                  key={`${item.kind}:${item.target}`}
+                  data-mention-chip="true"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px] select-none"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
-                    border: "1px solid var(--border-default)",
-                    color: "var(--fg-secondary)",
+                    border: "1px solid var(--border-strong)",
+                    borderLeft: `2px solid ${meta.color}`,
+                    color: "var(--fg-primary)",
                   }}
                 >
                   <span
@@ -558,7 +554,7 @@ export function ComposerBar({
                   >
                     {meta.badge}
                   </span>
-                  <span className="truncate max-w-[220px]" title={item.mention.target}>
+                  <span className="truncate max-w-[220px]" title={item.target}>
                     {chipLabel}
                   </span>
                   <button

@@ -83,6 +83,19 @@ export function findActiveMentionTrigger(
   return null;
 }
 
+export function stripMentionTrigger(
+  text: string,
+  trigger: { start: number; end: number }
+): { nextText: string; nextCaret: number } {
+  const before = text.slice(0, trigger.start);
+  let after = text.slice(trigger.end);
+  if (before.endsWith(" ") && after.startsWith(" ")) {
+    after = after.slice(1);
+  }
+  const nextText = `${before}${after}`;
+  return { nextText, nextCaret: before.length };
+}
+
 export function applyMentionInsertion(
   text: string,
   trigger: { start: number; end: number },
