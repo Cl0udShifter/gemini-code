@@ -7,6 +7,7 @@ import {
   type PromptMention,
   type SessionContextStatus,
   type SessionState,
+  type SlashCommandInfo,
 } from "../lib/ipc";
 import {
   findActiveMentionTrigger,
@@ -14,8 +15,9 @@ import {
   MENTION_KIND_META,
   stripMentionTrigger,
 } from "../lib/mentions";
-import type { ComposerDraftInsert } from "../state/useAppController";
-import { isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
+import type { BtwCardState, ComposerDraftInsert } from "../state/useAppController";
+import { copyToClipboard, isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
+import { MarkdownContent } from "./MarkdownContent";
 
 interface ComposerBarProps {
   session: SessionState | null;
@@ -26,6 +28,9 @@ interface ComposerBarProps {
   contextStatus: SessionContextStatus | null;
   showContextAlert: boolean;
   compacting: boolean;
+  slashCommands?: SlashCommandInfo[];
+  btwState?: BtwCardState | null;
+  onDismissBtw?: () => void;
   onCompactNow: () => void;
   onDismissContextAlert: () => void;
   onSend: (
@@ -36,13 +41,17 @@ interface ComposerBarProps {
   onCancel: () => void;
 }
 
-const SLASH_COMMANDS = [
-  { cmd: "/context", desc: "Inspecionar preenchimento da janela de contexto" },
-  { cmd: "/compact", desc: "Compactar historico da conversa no agy" },
-  { cmd: "/clear", desc: "Limpar contexto local da sessao" },
-  { cmd: "/plan", desc: "Pedir um plano detalhado antes de editar arquivos" },
-  { cmd: "/review", desc: "Revisar mudancas recentes no workspace" },
-  { cmd: "/help", desc: "Listar comandos suportados pela sessao ACP" },
+const FALLBACK_SLASH_COMMANDS: SlashCommandInfo[] = [
+  { name: "compact", command: "/compact", description: "Compactar historico da conversa para liberar janela de contexto", shortcut: null, argumentHint: "[instructions]", source: "builtin", execution: "core_action" },
+  { name: "diff", command: "/diff", description: "Abrir o painel Files Changed da sessao ativa", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "context", command: "/context", description: "Inspecionar preenchimento e orcamento da janela de contexto", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "effort", command: "/effort", description: "Alterar nivel de effort da sessao ativa", shortcut: null, argumentHint: "<low|medium|high|extra|max>", source: "builtin", execution: "core_action" },
+  { name: "fork", command: "/fork", description: "Ramificar a conversa atual em uma nova sessao", shortcut: null, argumentHint: "[title]", source: "builtin", execution: "core_action" },
+  { name: "clear", command: "/clear", description: "Limpar contexto local e iniciar sessao limpa", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "btw", command: "/btw", description: "Pergunta lateral rapida sem interromper o turno ativo", shortcut: null, argumentHint: "<question>", source: "builtin", execution: "core_action" },
+  { name: "codesearch", command: "/codesearch", description: "Buscar simbolos e padroes de codigo no workspace", shortcut: null, argumentHint: "<query>", source: "builtin", execution: "prompt_passthrough" },
+  { name: "learn", command: "/learn", description: "Capturar regras ou skills reutilizaveis a partir de correcoes", shortcut: null, argumentHint: "[topic]", source: "builtin", execution: "prompt_passthrough" },
+  { name: "grill-me", command: "/grill-me", description: "Alinhar requisitos e decisoes de design via perguntas diretas", shortcut: null, argumentHint: "[topic]", source: "builtin", execution: "prompt_passthrough" },
 ];
 
 export function ComposerBar({
@@ -54,6 +63,9 @@ export function ComposerBar({
   contextStatus,
   showContextAlert,
   compacting,
+  slashCommands,
+  btwState = null,
+  onDismissBtw,
   onCompactNow,
   onDismissContextAlert,
   onSend,
@@ -64,6 +76,10 @@ export function ComposerBar({
   const [attachments, setAttachments] = useState<string[]>([]);
   const [selectedMentions, setSelectedMentions] = useState<PromptMention[]>([]);
   const [sending, setSending] = useState(false);
+  const [btwCopied, setBtwCopied] = useState(false);
+
+  const [highlightedSlashIdx, setHighlightedSlashIdx] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
 
   const [mentionKindFilter, setMentionKindFilter] = useState<"all" | MentionKind>("all");
   const [mentionCandidates, setMentionCandidates] = useState<MentionCandidate[]>([]);
@@ -75,6 +91,7 @@ export function ComposerBar({
   const lastInsertIdRef = useRef<number | null>(null);
   const mentionReqSeqRef = useRef(0);
   const mentionOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const slashOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const effectiveWorkspace = workspacePath ?? session?.workspacePath ?? null;
 
@@ -91,15 +108,55 @@ export function ComposerBar({
   }, [draftInsert]);
 
   const isRunning = session?.status === "running";
-  const showSlashMenu = text.startsWith("/") && !text.includes(" ") && !text.includes("\n");
-  const filteredSlash = showSlashMenu
-    ? SLASH_COMMANDS.filter((item) => item.cmd.startsWith(text.toLowerCase()))
-    : [];
+  const catalogSlashCommands =
+    slashCommands && slashCommands.length > 0 ? slashCommands : FALLBACK_SLASH_COMMANDS;
+  const isSlashTrigger =
+    !disabled &&
+    text.startsWith("/") &&
+    !text.includes(" ") &&
+    !text.includes("\n");
+  const filteredSlash = useMemo(() => {
+    if (!isSlashTrigger || slashDismissed) return [];
+    const q = text.slice(1).toLowerCase();
+    if (!q) return catalogSlashCommands;
+    const prefixMatches: SlashCommandInfo[] = [];
+    const otherMatches: SlashCommandInfo[] = [];
+    for (const item of catalogSlashCommands) {
+      const nameLower = item.name.toLowerCase();
+      const cmdLower = item.command.toLowerCase();
+      if (nameLower.startsWith(q) || cmdLower.startsWith(`/${q}`)) {
+        prefixMatches.push(item);
+      } else if (
+        nameLower.includes(q) ||
+        item.description.toLowerCase().includes(q)
+      ) {
+        otherMatches.push(item);
+      }
+    }
+    return [...prefixMatches, ...otherMatches];
+  }, [catalogSlashCommands, isSlashTrigger, slashDismissed, text]);
+
+  const slashMenuOpen = isSlashTrigger && !slashDismissed && filteredSlash.length > 0;
+
+  useEffect(() => {
+    setHighlightedSlashIdx(0);
+    if (!isSlashTrigger) {
+      setSlashDismissed(false);
+    }
+  }, [isSlashTrigger, text]);
+
+  useEffect(() => {
+    if (!slashMenuOpen || filteredSlash.length === 0) return;
+    const optionEl = slashOptionRefs.current[highlightedSlashIdx];
+    if (optionEl && typeof optionEl.scrollIntoView === "function") {
+      optionEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [filteredSlash.length, highlightedSlashIdx, slashMenuOpen]);
 
   const activeTrigger = useMemo(() => {
-    if (!effectiveWorkspace || disabled || showSlashMenu) return null;
+    if (!effectiveWorkspace || disabled || isSlashTrigger) return null;
     return findActiveMentionTrigger(text, caretPos);
-  }, [caretPos, disabled, effectiveWorkspace, showSlashMenu, text]);
+  }, [caretPos, disabled, effectiveWorkspace, isSlashTrigger, text]);
 
   const mentionMenuOpen = Boolean(
     activeTrigger && dismissedTriggerStart !== activeTrigger.start
@@ -196,8 +253,8 @@ export function ComposerBar({
     );
   };
 
-  const submit = async () => {
-    const trimmed = text.trim();
+  const submit = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? text).trim();
     if (
       (!trimmed && attachments.length === 0 && selectedMentions.length === 0) ||
       disabled ||
@@ -207,14 +264,17 @@ export function ComposerBar({
     }
     setSending(true);
     const toSend = trimmed;
-    const filesToSend = [...attachments];
-    const mentionsToSend = [...selectedMentions];
+    const filesToSend = overrideText !== undefined ? [] : [...attachments];
+    const mentionsToSend = overrideText !== undefined ? [] : [...selectedMentions];
     setText("");
     setCaretPos(0);
-    setAttachments([]);
-    setSelectedMentions([]);
+    if (overrideText === undefined) {
+      setAttachments([]);
+      setSelectedMentions([]);
+    }
     setMentionCandidates([]);
     setDismissedTriggerStart(null);
+    setSlashDismissed(false);
     try {
       await onSend(toSend, filesToSend, mentionsToSend);
     } finally {
@@ -223,7 +283,61 @@ export function ComposerBar({
     }
   };
 
+  const applySlashCommand = (
+    cmd: SlashCommandInfo,
+    mode: "execute" | "fill"
+  ) => {
+    if (mode === "execute" && !cmd.argumentHint) {
+      void submit(cmd.command);
+      return;
+    }
+    const next = `${cmd.command} `;
+    setText(next);
+    setCaretPos(next.length);
+    setSlashDismissed(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      }
+    });
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashMenuOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setHighlightedSlashIdx((idx) => (idx + 1) % filteredSlash.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setHighlightedSlashIdx(
+          (idx) => (idx - 1 + filteredSlash.length) % filteredSlash.length
+        );
+        return;
+      }
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault();
+        const chosen = filteredSlash[highlightedSlashIdx % filteredSlash.length];
+        if (chosen) applySlashCommand(chosen, "fill");
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const chosen = filteredSlash[highlightedSlashIdx % filteredSlash.length];
+        if (chosen) applySlashCommand(chosen, "execute");
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+    }
+
     if (mentionMenuOpen && activeTrigger) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -363,43 +477,209 @@ export function ComposerBar({
           </div>
         ) : null}
 
-        {/* Slash Command Autocomplete Popover */}
-        {filteredSlash.length > 0 ? (
+        {/* Ephemeral /btw Side Question Card */}
+        {btwState ? (
           <div
-            className="tui-reveal absolute bottom-full left-0 right-0 mb-2 rounded-[4px] p-1.5 z-30"
+            data-btw-card="true"
+            className="tui-reveal mb-2 rounded-[3px] overflow-hidden text-[12.5px]"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              border: "1px solid var(--border-strong)",
+              borderLeft: "3px solid var(--status-info)",
+            }}
+            role="region"
+            aria-label="Resposta rapida /btw"
+          >
+            <div
+              className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderBottom: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="text-[10.5px] font-semibold tracking-[0.04em] shrink-0"
+                  style={{ color: "var(--status-info)" }}
+                >
+                  [BTW]
+                </span>
+                <span
+                  className="truncate font-medium"
+                  style={{ color: "var(--fg-primary)" }}
+                  title={btwState.question}
+                >
+                  {btwState.question || "Pergunta lateral"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {btwState.response ? (
+                  <>
+                    <span
+                      className="text-[11px]"
+                      style={{ color: "var(--fg-subtle)" }}
+                    >
+                      {btwState.response.durationMs}ms
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!btwState.response) return;
+                        void copyToClipboard(btwState.response.answer).then((ok) => {
+                          if (ok) {
+                            setBtwCopied(true);
+                            setTimeout(() => setBtwCopied(false), 1400);
+                          }
+                        });
+                      }}
+                      className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+                      aria-label="Copiar resposta /btw"
+                    >
+                      {btwCopied ? "copied" : "copy"}
+                    </button>
+                  </>
+                ) : null}
+                {onDismissBtw ? (
+                  <button
+                    type="button"
+                    onClick={onDismissBtw}
+                    className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px]"
+                    aria-label="Fechar card /btw"
+                  >
+                    [x]
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="tui-scroll px-3 py-2 max-h-[220px] overflow-y-auto">
+              {btwState.loading ? (
+                <div
+                  className="tui-pulse text-[12px]"
+                  style={{ color: "var(--fg-muted)" }}
+                >
+                  Consultando pergunta lateral sem interromper o turno...
+                </div>
+              ) : btwState.error ? (
+                <div className="text-[12px]" style={{ color: "var(--status-danger)" }}>
+                  {btwState.error.message}
+                </div>
+              ) : btwState.response ? (
+                <MarkdownContent text={btwState.response.answer} />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Slash Command Autocomplete Popover */}
+        {slashMenuOpen ? (
+          <div
+            className="tui-reveal absolute bottom-full left-0 right-0 mb-2 rounded-[4px] overflow-hidden z-30"
             style={{
               backgroundColor: "var(--bg-composer-bar)",
               border: "1px solid var(--border-strong)",
               boxShadow: "0 12px 32px rgba(0, 0, 0, 0.52)",
             }}
-            role="listbox"
-            aria-label="Comandos slash"
           >
-            {filteredSlash.map((item) => (
-              <button
-                key={item.cmd}
-                type="button"
-                onClick={() => {
-                  const next = `${item.cmd} `;
-                  setText(next);
-                  setCaretPos(next.length);
-                  textareaRef.current?.focus();
-                }}
-                className="w-full text-left px-2.5 py-1.5 rounded-[3px] flex items-center justify-between gap-4 text-[12.5px] cursor-pointer hover:bg-[#2E2A28]"
-                style={{
-                  backgroundColor: "transparent",
-                  border: "none",
-                  fontFamily: "var(--font-tui)",
-                }}
+            <div
+              className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderBottom: "1px solid var(--border-subtle)",
+              }}
+            >
+              <span
+                className="font-semibold tracking-[0.04em] uppercase"
+                style={{ color: "var(--fg-secondary)" }}
               >
-                <span className="font-semibold" style={{ color: "var(--accent-amber)" }}>
-                  {item.cmd}
-                </span>
-                <span className="truncate" style={{ color: "var(--fg-muted)" }}>
-                  {item.desc}
-                </span>
-              </button>
-            ))}
+                SLASH COMMANDS ({filteredSlash.length})
+              </span>
+              <span
+                className="hidden sm:inline"
+                style={{ color: "var(--fg-subtle)" }}
+              >
+                Enter executar · Tab completar · Esc fechar
+              </span>
+            </div>
+
+            <div
+              className="tui-scroll max-h-[260px] overflow-y-auto p-1"
+              role="listbox"
+              aria-label="Comandos slash"
+            >
+              {filteredSlash.map((item, idx) => {
+                const isHighlighted = idx === highlightedSlashIdx;
+                return (
+                  <button
+                    key={item.command}
+                    ref={(el) => {
+                      slashOptionRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="option"
+                    aria-selected={isHighlighted}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setHighlightedSlashIdx(idx)}
+                    onClick={() => applySlashCommand(item, "execute")}
+                    className="w-full text-left px-2.5 py-1.5 rounded-[3px] flex items-center justify-between gap-3 text-[12.5px] cursor-pointer"
+                    style={{
+                      backgroundColor: isHighlighted
+                        ? "var(--bg-hover)"
+                        : "transparent",
+                      borderTop: "none",
+                      borderRight: "none",
+                      borderBottom: "none",
+                      borderLeft: isHighlighted
+                        ? "2px solid var(--accent-amber)"
+                        : "2px solid transparent",
+                      fontFamily: "var(--font-tui)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 shrink-0">
+                      <span
+                        className="font-semibold"
+                        style={{ color: "var(--accent-amber)" }}
+                      >
+                        {item.command}
+                      </span>
+                      {item.argumentHint ? (
+                        <span
+                          className="text-[11.5px]"
+                          style={{ color: "var(--fg-subtle)" }}
+                        >
+                          {item.argumentHint}
+                        </span>
+                      ) : null}
+                      {item.source === "acp" ? (
+                        <span
+                          className="text-[10px] font-semibold tracking-[0.04em] px-1 rounded-[2px]"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            color: "var(--status-info)",
+                            border: "1px solid var(--border-default)",
+                          }}
+                        >
+                          ACP
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="truncate text-[12px]"
+                        style={{ color: "var(--fg-muted)" }}
+                        title={item.description}
+                      >
+                        {item.description}
+                      </span>
+                      {item.shortcut ? (
+                        <span className="tui-kbd shrink-0">{item.shortcut}</span>
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         ) : null}
 

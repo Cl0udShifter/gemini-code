@@ -233,4 +233,102 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
     expect(container.querySelector('[role="listbox"]')).toBeNull();
   });
+
+  it("supports / slash command typeahead, ArrowDown scroll sync, immediate Enter for no-arg, fill for with-arg, Tab fill, and /btw card", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onDismissBtw = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <ComposerBar
+          session={SAMPLE_SESSION}
+          workspacePath={"C:\\workspace\\gemini-code"}
+          disabled={false}
+          hasPendingPermission={false}
+          draftInsert={null}
+          contextStatus={null}
+          showContextAlert={false}
+          compacting={false}
+          btwState={{
+            loading: false,
+            question: "qual porta o dev server usa?",
+            response: {
+              sessionId: "sess-1",
+              question: "qual porta o dev server usa?",
+              answer: "O Vite roda na porta **1420**.",
+              durationMs: 95,
+              usage: null,
+            },
+            error: null,
+          }}
+          onDismissBtw={onDismissBtw}
+          onCompactNow={vi.fn()}
+          onDismissContextAlert={vi.fn()}
+          onSend={onSend}
+          onCancel={vi.fn()}
+        />
+      );
+    });
+
+    // Verify ephemeral /btw card renders above prompt bar and dismisses cleanly
+    const btwCard = container.querySelector('[data-btw-card="true"]');
+    expect(btwCard).toBeTruthy();
+    expect(btwCard!.textContent).toContain("[BTW]");
+    expect(btwCard!.textContent).toContain("95ms");
+    expect(btwCard!.textContent).toContain("1420");
+
+    const closeBtwBtn = container.querySelector(
+      'button[aria-label="Fechar card /btw"]'
+    ) as HTMLButtonElement | null;
+    expect(closeBtwBtn).toBeTruthy();
+    await act(async () => {
+      closeBtwBtn!.click();
+    });
+    expect(onDismissBtw).toHaveBeenCalledTimes(1);
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
+    // Type "/" -> opens dynamic slash menu with >= 10 commands
+    await act(async () => {
+      setNativeTextareaValue(textarea, "/");
+    });
+    const options = Array.from(
+      container.querySelectorAll('[role="option"]')
+    ) as HTMLButtonElement[];
+    expect(options.length).toBeGreaterThanOrEqual(10);
+
+    // ArrowDown scrolls highlighted option into view
+    const scrollSpy = vi.fn();
+    options[1].scrollIntoView = scrollSpy;
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+    // Enter on "/diff" (index 1, no argumentHint) executes immediately
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+    expect(onSend).toHaveBeenCalledWith("/diff", [], []);
+
+    // Type "/bt" -> filters to "/btw" (has argumentHint), Enter fills "/btw " instead of sending
+    await act(async () => {
+      setNativeTextareaValue(textarea, "/bt");
+    });
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+    expect(textarea.value).toBe("/btw ");
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
 });

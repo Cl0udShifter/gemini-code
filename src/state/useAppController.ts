@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addWorkspace,
+  askBtw,
   cancelTurn,
   checkAgyHealth,
   closeSession,
   compactSession,
   deleteSession,
+  EFFORT_LEVELS,
   EXECUTION_MODES,
+  forkSession,
   getModelUsageOverview,
   getNotificationPreferences,
   getPaneLayout,
@@ -16,6 +19,7 @@ import {
   getUiPreference,
   listModels,
   listSessions,
+  listSlashCommands,
   listWorkspaces,
   pinSession,
   PREF_KEYS,
@@ -31,6 +35,7 @@ import {
   subscribeCoreEvents,
   updateSessionOptions,
   type AgyHealthStatus,
+  type BtwResponse,
   type ContextAlertLevel,
   type DiffViewMode,
   type EffortLevel,
@@ -49,6 +54,7 @@ import {
   type SessionFilesChangedEvent,
   type SessionState,
   type SessionSummary,
+  type SlashCommandInfo,
   type StderrLineEvent,
   type UpdateStatus,
   type Workspace,
@@ -87,6 +93,13 @@ export interface StderrEntry extends StderrLineEvent {
 export interface ComposerDraftInsert {
   id: number;
   text: string;
+}
+
+export interface BtwCardState {
+  loading: boolean;
+  question: string;
+  response: BtwResponse | null;
+  error: ErrorPayload | null;
 }
 
 function sortSessions(list: SessionSummary[]): SessionSummary[] {
@@ -151,6 +164,8 @@ export function useAppController() {
   const [sessionFilesChanged, setSessionFilesChanged] =
     useState<SessionFilesChangedEvent | null>(null);
   const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>("unified");
+  const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
+  const [btwState, setBtwState] = useState<BtwCardState | null>(null);
 
   const [contextStatus, setContextStatus] = useState<SessionContextStatus | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -193,6 +208,10 @@ export function useAppController() {
   const paneLayoutRef = useRef<MultiPaneLayout>(paneLayout);
   const paneSessionsRef = useRef<Record<string, SessionState>>(paneSessions);
   const paneEntriesRef = useRef<Record<string, TranscriptEntry[]>>(paneEntries);
+  const openAuxPaneRef = useRef<(kind: "file" | "diff" | "preview") => void>(() => undefined);
+  const updateOptionsRef = useRef<
+    (patch: { model?: string; effort?: EffortLevel; mode?: ExecutionMode }) => Promise<void>
+  >(async () => undefined);
 
   useEffect(() => {
     paneLayoutRef.current = paneLayout;
@@ -242,10 +261,22 @@ export function useAppController() {
           }
         })
         .catch(() => undefined);
+      void listSlashCommands(session.sessionId)
+        .then((cmds) => {
+          if (activeSessionIdRef.current === session.sessionId && cmds.length > 0) {
+            setSlashCommands(cmds);
+          }
+        })
+        .catch(() => undefined);
     } else {
       setContextStatus(null);
       setDismissedAlertLevel(null);
       setSessionFilesChanged(null);
+      void listSlashCommands(null)
+        .then((cmds) => {
+          if (cmds.length > 0) setSlashCommands(cmds);
+        })
+        .catch(() => undefined);
     }
   }, [session]);
 
@@ -884,6 +915,18 @@ export function useAppController() {
         }
         setSessionFilesChanged(ev);
       },
+      onAvailableCommands: (ev) => {
+        if (!active) return;
+        if (
+          activeSessionIdRef.current &&
+          ev.sessionId !== activeSessionIdRef.current
+        ) {
+          return;
+        }
+        if (ev.commands.length > 0) {
+          setSlashCommands(ev.commands);
+        }
+      },
     }).then((unlisten) => {
       if (active) {
         cleanup = unlisten;
@@ -1214,6 +1257,121 @@ export function useAppController() {
     [compacting, session]
   );
 
+  const handleForkSession = useCallback(
+    async (title?: string) => {
+      if (!session) return;
+      setGlobalError(null);
+      try {
+        const forked = await forkSession({
+          sessionId: session.sessionId,
+          title: title?.trim() || undefined,
+        });
+        sessionCacheRef.current.set(forked.conversationId, forked);
+        setSession(forked);
+        activeSessionIdRef.current = forked.sessionId;
+        activeConversationIdRef.current = forked.conversationId;
+
+        const currLayout = paneLayoutRef.current;
+        const activePane = currLayout.panes.find(
+          (p) => p.id === currLayout.activePaneId
+        );
+        if (activePane && activePane.content.kind === "chat") {
+          const nextLayout = updatePaneContentById(currLayout, activePane.id, {
+            kind: "chat",
+            workspacePath: forked.workspacePath,
+            conversationId: forked.conversationId,
+          });
+          setPaneLayout(nextLayout);
+          paneLayoutRef.current = nextLayout;
+          void savePaneLayout(nextLayout).catch(() => undefined);
+        }
+
+        let forkedEntries: TranscriptEntry[] = [];
+        try {
+          const history = await getSessionHistory(forked.sessionId);
+          if (history.length > 0) {
+            forkedEntries = hydrateHistoryItems(history);
+          }
+        } catch {
+          // Fall back to cloning current entries below
+        }
+
+        const baseEntries =
+          forkedEntries.length > 0 ? forkedEntries : [...entriesRef.current];
+        const nextEntries: TranscriptEntry[] = [
+          ...baseEntries,
+          {
+            kind: "notice",
+            id: `fork-${Date.now()}`,
+            text: title?.trim()
+              ? `Sessao ramificada via /fork (${title.trim()}).`
+              : "Sessao ramificada via /fork. A conversa original permanece intacta na sidebar.",
+            tone: "muted",
+            timestamp: Date.now(),
+          },
+        ];
+        transcriptCacheRef.current.set(forked.conversationId, nextEntries);
+        setEntries(nextEntries);
+        setResumedWithoutHistory(false);
+        void refreshSessions(activeWorkspaceIdRef.current);
+      } catch (err) {
+        const normalized = normalizeUnknownError(err);
+        setEntries((prev) => applySessionError(prev, normalized));
+      }
+    },
+    [refreshSessions, session]
+  );
+
+  const handleAskBtw = useCallback(
+    async (question: string) => {
+      const clean = question.trim();
+      if (!clean) {
+        setBtwState({
+          loading: false,
+          question: "",
+          response: null,
+          error: {
+            code: "INVALID_INPUT",
+            message: "Informe uma pergunta apos /btw (ex: /btw qual porta o server usa?).",
+            details: null,
+          },
+        });
+        return;
+      }
+      if (!session) return;
+      setBtwState({
+        loading: true,
+        question: clean,
+        response: null,
+        error: null,
+      });
+      try {
+        const res = await askBtw({
+          sessionId: session.sessionId,
+          question: clean,
+        });
+        setBtwState({
+          loading: false,
+          question: clean,
+          response: res,
+          error: null,
+        });
+      } catch (err) {
+        setBtwState({
+          loading: false,
+          question: clean,
+          response: null,
+          error: normalizeUnknownError(err),
+        });
+      }
+    },
+    [session]
+  );
+
+  const handleDismissBtw = useCallback(() => {
+    setBtwState(null);
+  }, []);
+
   const handleSendPrompt = useCallback(
     async (
       text: string,
@@ -1223,7 +1381,7 @@ export function useAppController() {
       const trimmed = text.trim();
       if (!trimmed && attachments.length === 0 && mentions.length === 0) return;
 
-      if (trimmed === "/context" && attachments.length === 0) {
+      if (trimmed === "/context" && attachments.length === 0 && mentions.length === 0) {
         setContextPopoverOpen(true);
         if (session) {
           void getSessionContext(session.sessionId)
@@ -1233,12 +1391,76 @@ export function useAppController() {
         return;
       }
 
+      if (trimmed === "/diff" && attachments.length === 0 && mentions.length === 0) {
+        openAuxPaneRef.current("diff");
+        return;
+      }
+
+      if (trimmed === "/clear" && attachments.length === 0 && mentions.length === 0) {
+        await handleNewSession();
+        return;
+      }
+
       if (
         (trimmed === "/compact" || trimmed.startsWith("/compact ")) &&
-        attachments.length === 0
+        attachments.length === 0 &&
+        mentions.length === 0
       ) {
         const extra = trimmed.slice("/compact".length).trim();
         await handleCompactSession(extra || undefined);
+        return;
+      }
+
+      if (
+        (trimmed === "/fork" || trimmed.startsWith("/fork ")) &&
+        attachments.length === 0 &&
+        mentions.length === 0
+      ) {
+        const title = trimmed.slice("/fork".length).trim();
+        await handleForkSession(title || undefined);
+        return;
+      }
+
+      if (
+        (trimmed === "/btw" || trimmed.startsWith("/btw ")) &&
+        attachments.length === 0 &&
+        mentions.length === 0
+      ) {
+        const question = trimmed.slice("/btw".length).trim();
+        await handleAskBtw(question);
+        return;
+      }
+
+      if (
+        (trimmed === "/effort" || trimmed.startsWith("/effort ")) &&
+        attachments.length === 0 &&
+        mentions.length === 0
+      ) {
+        const rawLevel = trimmed.slice("/effort".length).trim().toLowerCase();
+        if (EFFORT_LEVELS.includes(rawLevel as EffortLevel)) {
+          await updateOptionsRef.current({ effort: rawLevel as EffortLevel });
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: "notice",
+              id: `effort-${Date.now()}`,
+              text: `Effort alterado para ${rawLevel}.`,
+              tone: "muted",
+              timestamp: Date.now(),
+            },
+          ]);
+        } else {
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: "notice",
+              id: `effort-err-${Date.now()}`,
+              text: `Uso: /effort <${EFFORT_LEVELS.join("|")}>`,
+              tone: "warning",
+              timestamp: Date.now(),
+            },
+          ]);
+        }
         return;
       }
 
@@ -1269,7 +1491,16 @@ export function useAppController() {
         setEntries((prev) => applySessionError(prev, normalized));
       }
     },
-    [activeWorkspace, handleCompactSession, models, openSessionForWorkspace, session]
+    [
+      activeWorkspace,
+      handleAskBtw,
+      handleCompactSession,
+      handleForkSession,
+      handleNewSession,
+      models,
+      openSessionForWorkspace,
+      session,
+    ]
   );
 
   const handleCancelTurn = useCallback(async () => {
@@ -1343,6 +1574,10 @@ export function useAppController() {
     },
     [session]
   );
+
+  useEffect(() => {
+    updateOptionsRef.current = handleUpdateOptions;
+  }, [handleUpdateOptions]);
 
   const handleCycleMode = useCallback(() => {
     if (!session) return;
@@ -1667,6 +1902,10 @@ export function useAppController() {
     [activeWorkspace?.path, handleSplitPane]
   );
 
+  useEffect(() => {
+    openAuxPaneRef.current = handleOpenAuxPane;
+  }, [handleOpenAuxPane]);
+
   const handleOpenFileInPane = useCallback(
     (rawFilePath: string, explicitLine?: number | null) => {
       const parsed = parseFileLinkTarget(rawFilePath);
@@ -1848,6 +2087,8 @@ export function useAppController() {
     recentDiffs,
     sessionFilesChanged,
     diffViewMode,
+    slashCommands,
+    btwState,
     stderrLines,
     unreadStderrWarnings,
     globalError,
@@ -1892,6 +2133,9 @@ export function useAppController() {
     handleDeleteSession,
     handleRestartSession,
     handleCompactSession,
+    handleForkSession,
+    handleAskBtw,
+    handleDismissBtw,
     handleSendPrompt,
     handleCancelTurn,
     handleRespondPermission,

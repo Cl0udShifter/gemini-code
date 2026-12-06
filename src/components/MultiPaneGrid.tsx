@@ -17,10 +17,11 @@ import type {
   SessionFilesChangedEvent,
   SessionState,
   SessionSummary,
+  SlashCommandInfo,
   Workspace,
 } from "../lib/ipc";
 import { findPendingPermission, type TranscriptEntry } from "../state/transcript";
-import type { ComposerDraftInsert } from "../state/useAppController";
+import type { BtwCardState, ComposerDraftInsert } from "../state/useAppController";
 import { presetCols, presetRows, resizeSplitRatio } from "../state/paneLayout";
 import { TranscriptView } from "./TranscriptView";
 import { ComposerBar } from "./ComposerBar";
@@ -43,6 +44,9 @@ interface MultiPaneGridProps {
   showContextAlert: boolean;
   compacting: boolean;
   composerInsert: ComposerDraftInsert | null;
+  slashCommands: SlashCommandInfo[];
+  btwState: BtwCardState | null;
+  onDismissBtw: () => void;
   recentDiffs: Record<string, FileDiff>;
   sessionFilesChanged: SessionFilesChangedEvent | null;
   diffViewMode: DiffViewMode;
@@ -93,6 +97,9 @@ export function MultiPaneGrid({
   showContextAlert,
   compacting,
   composerInsert,
+  slashCommands,
+  btwState,
+  onDismissBtw,
   recentDiffs,
   sessionFilesChanged,
   diffViewMode,
@@ -311,6 +318,9 @@ export function MultiPaneGrid({
               contextStatus={isActive ? contextStatus : null}
               showContextAlert={isActive ? showContextAlert : false}
               compacting={isActive ? compacting : false}
+              slashCommands={slashCommands}
+              btwState={isActive ? btwState : null}
+              onDismissBtw={onDismissBtw}
               onCompactNow={onCompactSession}
               onDismissContextAlert={onDismissContextAlert}
               onSend={(text, attachments, mentions) =>

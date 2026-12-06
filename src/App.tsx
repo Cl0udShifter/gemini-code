@@ -169,6 +169,10 @@ export function App() {
           ctrl.setContextPopoverOpen(false);
           return;
         }
+        if (ctrl.btwState) {
+          ctrl.handleDismissBtw();
+          return;
+        }
         if (ctrl.activeView !== "session") {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
@@ -438,6 +442,9 @@ export function App() {
                 showContextAlert={showContextAlert}
                 compacting={ctrl.compacting}
                 composerInsert={ctrl.composerInsert}
+                slashCommands={ctrl.slashCommands}
+                btwState={ctrl.btwState}
+                onDismissBtw={ctrl.handleDismissBtw}
                 recentDiffs={ctrl.recentDiffs}
                 sessionFilesChanged={ctrl.sessionFilesChanged}
                 diffViewMode={ctrl.diffViewMode}
@@ -541,6 +548,10 @@ export function App() {
             ctrl.diffViewMode === "unified" ? "side_by_side" : "unified"
           )
         }
+        onForkSession={() => {
+          ctrl.setActiveView("session");
+          void ctrl.handleForkSession();
+        }}
         onCompactSession={() => {
           ctrl.setActiveView("session");
           void ctrl.handleCompactSession();

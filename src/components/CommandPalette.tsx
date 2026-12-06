@@ -40,6 +40,7 @@ interface CommandPaletteProps {
   onOpenQuickOpen: () => void;
   onOpenFilesChanged: () => void;
   onToggleDiffViewMode: () => void;
+  onForkSession: () => void;
   onCompactSession: () => void;
   onSetLayoutPreset: (preset: LayoutPreset) => void;
   onSplitPane: () => void;
@@ -73,6 +74,7 @@ export function CommandPalette({
   onOpenQuickOpen,
   onOpenFilesChanged,
   onToggleDiffViewMode,
+  onForkSession,
   onCompactSession,
   onSetLayoutPreset,
   onSplitPane,
@@ -174,6 +176,13 @@ export function CommandPalette({
         group: "Layout",
         label: "Layout: 2x2 (quadruplo)",
         run: () => onSetLayoutPreset("2x2"),
+      },
+      {
+        id: "action-fork-session",
+        group: "Sessoes",
+        label: "Ramificar sessao atual (/fork)",
+        detail: "Cria nova sessao preservando o historico atual",
+        run: onForkSession,
       },
       {
         id: "action-files-changed",
@@ -321,6 +330,7 @@ export function CommandPalette({
     onNewSession,
     onOpenContext,
     onOpenFilesChanged,
+    onForkSession,
     onToggleDiffViewMode,
     onOpenQuickOpen,
     onPinActiveSession,
