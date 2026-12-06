@@ -15,12 +15,12 @@ use uuid::Uuid;
 
 use crate::agy::protocol::{
     build_cancel_notification, build_initialize_request, build_permission_response,
-    build_prompt_request, build_session_load_request, build_session_new_request,
-    build_set_config_option_request, build_set_effort_request, build_set_mode_request,
-    extract_context_snapshot, extract_session_title_from_response,
+    build_prompt_request, build_session_fork_request, build_session_load_request,
+    build_session_new_request, build_set_config_option_request, build_set_effort_request,
+    build_set_mode_request, extract_context_snapshot, extract_session_title_from_response,
     extract_session_title_from_update, extract_token_usage, parse_acp_line,
-    parse_permission_request, translate_session_update, AcpInbound, ChangedFilesTracker,
-    ParsedPermissionRequest, ReplayAccumulator,
+    parse_available_commands_update, parse_permission_request, translate_session_update,
+    AcpInbound, ChangedFilesTracker, ParsedPermissionRequest, ReplayAccumulator,
 };
 #[cfg(windows)]
 use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
@@ -48,11 +48,12 @@ type AcpChild = HiddenChildHandle;
 #[cfg(not(windows))]
 type AcpChild = Child;
 use crate::core::{
-    derive_session_title, now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
+    builtin_slash_commands, derive_session_title, merge_slash_commands, now_unix_ms,
+    AvailableCommandsEvent, BtwResponse, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
     PermissionDecision, PromptMention, SessionContextStatus, SessionErrorEvent,
     SessionFilesChangedEvent, SessionHistoryEvent, SessionState, SessionStatus,
-    SessionTitleUpdatedEvent, StderrLineEvent, TurnCompleteEvent, TurnCompleteStatus,
-    UsageUpdateEvent,
+    SessionTitleUpdatedEvent, SlashCommandInfo, StderrLineEvent, TokenUsage, TurnCompleteEvent,
+    TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::mentions;
@@ -96,6 +97,8 @@ struct AcpWorker {
     sessions_by_acp_id: RwLock<HashMap<String, Arc<ActiveSession>>>,
     /// Captures replayed `session/update` notifications while `session/load` is in flight.
     loading_replays: Mutex<HashMap<String, ReplayLoadTarget>>,
+    /// Captures assistant text chunks for ephemeral `/btw` side-question sessions.
+    ephemeral_buffers: Mutex<HashMap<String, Arc<Mutex<String>>>>,
 }
 
 impl AcpWorker {
@@ -188,6 +191,7 @@ struct ActiveSession {
     context: RwLock<ContextMetrics>,
     history: Arc<Mutex<ReplayAccumulator>>,
     changed_files: Arc<Mutex<ChangedFilesTracker>>,
+    available_commands: RwLock<Vec<SlashCommandInfo>>,
     active_turn_id: RwLock<Option<String>>,
     pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
 }
@@ -316,6 +320,7 @@ impl SessionManager {
             pending_rpcs: Mutex::new(HashMap::new()),
             sessions_by_acp_id: RwLock::new(HashMap::new()),
             loading_replays: Mutex::new(HashMap::new()),
+            ephemeral_buffers: Mutex::new(HashMap::new()),
         });
 
         spawn_stdout_reader_with_pipe(
@@ -447,6 +452,7 @@ impl SessionManager {
             context: RwLock::new(ContextMetrics::default()),
             history,
             changed_files,
+            available_commands: RwLock::new(builtin_slash_commands()),
             active_turn_id: RwLock::new(None),
             pending_permissions: Mutex::new(HashMap::new()),
         });
@@ -828,6 +834,248 @@ impl SessionManager {
         Ok(session.snapshot_changed_files().await)
     }
 
+    pub async fn list_slash_commands(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<Vec<SlashCommandInfo>, AppError> {
+        if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let session = self.get_session(sid).await?;
+            return Ok(session.available_commands.read().await.clone());
+        }
+        Ok(builtin_slash_commands())
+    }
+
+    /// Branches an active conversation into a new ACP session via `session/fork`.
+    pub async fn fork_session(
+        &self,
+        session_id: &str,
+        custom_title: Option<String>,
+    ) -> Result<SessionState, AppError> {
+        let parent = self.get_session(session_id).await?;
+        let parent_state = parent.state.read().await.clone();
+        let worker = Arc::clone(&parent.worker);
+
+        let rpc_id = worker.alloc_id();
+        let fork_res = worker
+            .call_rpc(
+                build_session_fork_request(
+                    rpc_id,
+                    &parent.acp_session_id,
+                    &parent_state.workspace_path,
+                ),
+                Duration::from_secs(20),
+            )
+            .await?;
+
+        let new_session_id = Uuid::new_v4().to_string();
+        let new_acp_sid = fork_res
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| new_session_id.clone());
+
+        let new_state = SessionState {
+            session_id: new_session_id.clone(),
+            conversation_id: new_acp_sid.clone(),
+            workspace_path: parent_state.workspace_path.clone(),
+            status: SessionStatus::Idle,
+            model: parent_state.model.clone(),
+            effort: parent_state.effort,
+            mode: parent_state.mode,
+            usage: TokenUsage::default(),
+        };
+
+        let parent_history = parent.snapshot_history().await;
+        let parent_commands = parent.available_commands.read().await.clone();
+
+        let forked = Arc::new(ActiveSession {
+            session_id: new_session_id.clone(),
+            acp_session_id: new_acp_sid.clone(),
+            worker: Arc::clone(&worker),
+            state: RwLock::new(new_state.clone()),
+            context: RwLock::new(ContextMetrics::default()),
+            history: Arc::new(Mutex::new(ReplayAccumulator::from_items(parent_history))),
+            changed_files: Arc::new(Mutex::new(ChangedFilesTracker::new())),
+            available_commands: RwLock::new(parent_commands.clone()),
+            active_turn_id: RwLock::new(None),
+            pending_permissions: Mutex::new(HashMap::new()),
+        });
+
+        worker
+            .sessions_by_acp_id
+            .write()
+            .await
+            .insert(new_acp_sid.clone(), Arc::clone(&forked));
+        self.sessions
+            .write()
+            .await
+            .insert(new_session_id.clone(), Arc::clone(&forked));
+
+        let ws_id = self
+            .store
+            .find_workspace_id_by_path(&new_state.workspace_path)
+            .ok()
+            .flatten();
+        let _ = self.store.upsert_session_metadata(
+            &new_state.conversation_id,
+            ws_id.as_deref(),
+            None,
+            &new_state.usage,
+        );
+
+        let resolved_title = custom_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| extract_session_title_from_response(&fork_res))
+            .or_else(|| {
+                self.store
+                    .list_session_metadata(None)
+                    .ok()
+                    .and_then(|rows| {
+                        rows.into_iter()
+                            .find(|r| r.conversation_id == parent_state.conversation_id)
+                            .map(|r| r.title)
+                    })
+                    .filter(|t| t != &parent_state.conversation_id)
+                    .map(|t| format!("{t} (fork)"))
+            });
+
+        if let Some(title) = resolved_title {
+            self.maybe_assign_auto_title(
+                &new_state.session_id,
+                &new_state.conversation_id,
+                ws_id.as_deref(),
+                &title,
+            );
+        }
+
+        self.sink.emit(CoreEvent::SessionState(new_state.clone()));
+        let ctx = forked.snapshot_context().await;
+        self.sink.emit(CoreEvent::ContextUpdate(ctx));
+        let history_items = forked.snapshot_history().await;
+        self.sink.emit(CoreEvent::SessionHistory(SessionHistoryEvent {
+            session_id: new_state.session_id.clone(),
+            conversation_id: new_state.conversation_id.clone(),
+            items: history_items,
+        }));
+        let files_ev = forked.snapshot_changed_files().await;
+        self.sink.emit(CoreEvent::FilesChanged(files_ev));
+        self.sink
+            .emit(CoreEvent::AvailableCommands(AvailableCommandsEvent {
+                session_id: new_state.session_id.clone(),
+                commands: parent_commands,
+            }));
+
+        Ok(new_state)
+    }
+
+    /// Runs a quick `/btw` side question on an ephemeral ACP session on the same workspace
+    /// worker without interrupting the main session's running turn or polluting SQLite history.
+    pub async fn ask_btw(
+        &self,
+        session_id: &str,
+        question: String,
+    ) -> Result<BtwResponse, AppError> {
+        let trimmed_q = question.trim().to_string();
+        if trimmed_q.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Side question cannot be empty",
+            ));
+        }
+
+        let session = self.get_session(session_id).await?;
+        let state = session.state.read().await.clone();
+        let worker = Arc::clone(&session.worker);
+        let history = session.snapshot_history().await;
+
+        let mut recent_lines = Vec::new();
+        for item in history.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
+            match item {
+                HistoryItem::User { text } => recent_lines.push(format!("User: {text}")),
+                HistoryItem::Assistant { text } => recent_lines.push(format!("Assistant: {text}")),
+                _ => {}
+            }
+        }
+        let context_blocks = if recent_lines.is_empty() {
+            vec!["[Side question (/btw): Answer concisely without modifying workspace files.]"
+                .to_string()]
+        } else {
+            let mut snippet = recent_lines.join("\n");
+            if snippet.chars().count() > 2500 {
+                snippet = snippet.chars().take(2500).collect();
+            }
+            vec![format!(
+                "[Side question (/btw): Answer concisely without modifying workspace files. Recent conversation context:]\n{snippet}"
+            )]
+        };
+
+        let started_at = Instant::now();
+        let new_id = worker.alloc_id();
+        let new_res = worker
+            .call_rpc(
+                build_session_new_request(new_id, &state.workspace_path),
+                Duration::from_secs(15),
+            )
+            .await?;
+        let ephemeral_sid = new_res
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::AgyProtocolError,
+                    "agy acp did not return sessionId for /btw side session",
+                )
+            })?;
+
+        let buffer = Arc::new(Mutex::new(String::new()));
+        worker
+            .ephemeral_buffers
+            .lock()
+            .await
+            .insert(ephemeral_sid.clone(), Arc::clone(&buffer));
+
+        if let Some(ref model) = state.model {
+            if !model.trim().is_empty() {
+                let m_id = worker.alloc_id();
+                let _ = worker
+                    .call_rpc(
+                        build_set_config_option_request(m_id, &ephemeral_sid, "model", model),
+                        Duration::from_secs(5),
+                    )
+                    .await;
+            }
+        }
+
+        let prompt_id = worker.alloc_id();
+        let prompt_req = build_prompt_request(
+            prompt_id,
+            &ephemeral_sid,
+            &trimmed_q,
+            &[],
+            &context_blocks,
+            &[],
+        );
+        let prompt_res = worker.call_rpc(prompt_req, Duration::from_secs(120)).await;
+        worker.ephemeral_buffers.lock().await.remove(&ephemeral_sid);
+
+        let res_val = prompt_res?;
+        let answer = buffer.lock().await.trim().to_string();
+        let usage = extract_token_usage(&res_val);
+        let duration_ms = started_at.elapsed().as_millis() as u64;
+
+        Ok(BtwResponse {
+            session_id: session_id.to_string(),
+            question: trimmed_q,
+            answer,
+            duration_ms,
+            usage,
+        })
+    }
+
     pub async fn list_active_sessions(&self) -> Vec<SessionState> {
         let active: Vec<Arc<ActiveSession>> =
             self.sessions.read().await.values().cloned().collect();
@@ -1003,6 +1251,25 @@ fn spawn_stdout_reader_with_pipe(
                 }
                 Ok(AcpInbound::Notification { method, params }) => {
                     if method == "session/update" {
+                        // First check ephemeral `/btw` buffers so side questions never leak to main UI streams.
+                        let ephemeral_target = {
+                            if let Some(sid) = params.get("sessionId").and_then(Value::as_str) {
+                                worker.ephemeral_buffers.lock().await.get(sid).cloned()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(buf) = ephemeral_target {
+                            if let Some(CoreEvent::TextDelta(td)) =
+                                translate_session_update("btw", "btw", &params)
+                            {
+                                if !td.is_thinking {
+                                    buf.lock().await.push_str(&td.delta);
+                                }
+                            }
+                            continue;
+                        }
+
                         let replay_target = {
                             let map = worker.loading_replays.lock().await;
                             if let Some(sid) = params.get("sessionId").and_then(Value::as_str) {
@@ -1018,6 +1285,14 @@ fn spawn_stdout_reader_with_pipe(
                             replay_files.lock().await.ingest_update(&params);
                         } else if let Some(session) = resolve_target_session(&worker, &params).await
                         {
+                            if let Some(acp_cmds) = parse_available_commands_update(&params) {
+                                let merged = merge_slash_commands(&acp_cmds);
+                                *session.available_commands.write().await = merged.clone();
+                                sink.emit(CoreEvent::AvailableCommands(AvailableCommandsEvent {
+                                    session_id: session.session_id.clone(),
+                                    commands: merged,
+                                }));
+                            }
                             session.history.lock().await.ingest_live_update(&params);
                             if session.changed_files.lock().await.ingest_update(&params) {
                                 let files_ev = session.snapshot_changed_files().await;
@@ -1201,6 +1476,32 @@ mod tests {
 
         let err = mgr
             .get_session_changed_files("missing-session")
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let builtin = mgr.list_slash_commands(None).await.unwrap();
+        assert!(builtin.len() >= 10);
+        assert!(builtin.iter().any(|c| c.name == "fork"));
+        assert!(builtin.iter().any(|c| c.name == "btw"));
+
+        let err = mgr
+            .list_slash_commands(Some("missing-session"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr.fork_session("missing-session", None).await.unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
+
+        let err = mgr
+            .ask_btw("missing-session", "   ".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_payload().code, ErrorCode::InvalidInput);
+
+        let err = mgr
+            .ask_btw("missing-session", "what does this function do?".to_string())
             .await
             .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);

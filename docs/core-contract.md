@@ -342,6 +342,32 @@ export interface PromptMention {
   target: string; // workspace-relative/absolute path for file/folder/rule, conversationId for session, server name for mcp
   label?: string | null;
 }
+
+export type SlashCommandSource = "builtin" | "acp";
+export type SlashCommandExecution = "core_action" | "prompt_passthrough";
+
+export interface SlashCommandInfo {
+  name: string; // e.g. "compact", "fork", "btw", "grill-me"
+  command: string; // e.g. "/compact"
+  description: string;
+  shortcut: string | null;
+  argumentHint: string | null;
+  source: SlashCommandSource;
+  execution: SlashCommandExecution;
+}
+
+export interface AvailableCommandsEvent {
+  sessionId: string;
+  commands: SlashCommandInfo[];
+}
+
+export interface BtwResponse {
+  sessionId: string;
+  question: string;
+  answer: string;
+  durationMs: number;
+  usage: TokenUsage | null;
+}
 ```
 
 ## 4. Error Contract
@@ -432,6 +458,9 @@ export interface ErrorPayload {
 | `read_workspace_file` | `{ workspacePath: string, filePath: string }` | `WorkspaceFileContent` | Read a file inside `workspacePath` (accepts relative/absolute paths and `#L123` / `:123` line anchors) with 2 MB text / 10 MB image guards, base64 image encoding, binary detection, and language/kind classification |
 | `list_workspace_rules` | `{ workspacePath: string }` | `WorkspaceRuleInfo[]` | Discover local workspace (`AGENTS.md`, `GEMINI.md`, `.gemini/rules/*.md`, `.agent/rules/*.md`) and global (`~/.gemini/`) Markdown rule files |
 | `search_mentions` | `{ workspacePath: string, query: string, kinds?: MentionKind[], limit?: number }` | `MentionCandidate[]` | Unified fuzzy autocomplete across `@file`, `@folder`, `@session`, `@mcp` (with 60s SQLite cache), and `@rule`, supporting prefix shorthand (`mcp:`, `rule:`, `session:`, `folder:`, `file:`) |
+| `list_slash_commands` | `{ sessionId?: string \| null }` | `SlashCommandInfo[]` | Return deduplicated slash command catalog merging built-in commands (`/compact`, `/diff`, `/context`, `/effort`, `/fork`, `/clear`, `/btw`, `/codesearch`, `/learn`, `/grill-me`) with dynamic ACP `available_commands_update` commands for the session |
+| `fork_session` | `{ sessionId: string, title?: string \| null }` | `SessionState` | Branch an active conversation via ACP `session/fork` into a new live session on the same workspace worker, preserving parent history and emitting initial state/history/commands events |
+| `ask_btw` | `{ sessionId: string, question: string }` | `BtwResponse` | Run a quick `/btw` side question on an ephemeral ACP session on the same workspace worker without interrupting the main session's running turn or polluting SQLite history |
 | `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
 
 ## 6. Tauri Events (Core -> UI)
@@ -450,6 +479,7 @@ export interface ErrorPayload {
 | `agy://session-history` | `SessionHistoryEvent` | Emitted when `start_session` finishes loading or resuming a session with its coalesced `HistoryItem[]` transcript |
 | `agy://session-title-updated` | `SessionTitleUpdatedEvent` | Emitted when the Core auto-assigns a human-readable session title (from ACP `session_info_update`/response, first user prompt, or first replayed user message) without overwriting existing/manual titles |
 | `agy://files-changed` | `SessionFilesChangedEvent` | Emitted when files are created/edited/deleted by tool calls in the active session and when a session finishes loading/resuming |
+| `agy://available-commands` | `AvailableCommandsEvent` | Emitted when `agy acp` sends `available_commands_update` (merged with built-in commands) or when a session is forked |
 
 ## 7. Local SQLite Schema
 

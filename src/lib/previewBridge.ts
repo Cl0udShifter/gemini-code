@@ -1,6 +1,8 @@
 import type {
   AgentOption,
   AgyHealthStatus,
+  AvailableCommandsEvent,
+  BtwResponse,
   CliSettingsDocument,
   EffortLevel,
   ExecutionMode,
@@ -22,6 +24,7 @@ import type {
   SessionState,
   SessionSummary,
   SessionTitleUpdatedEvent,
+  SlashCommandInfo,
   StderrLineEvent,
   TextDeltaEvent,
   ToolUpdateEvent,
@@ -50,6 +53,7 @@ export interface CoreEventHandlers {
   onSessionHistory?: (payload: SessionHistoryEvent) => void;
   onSessionTitleUpdated?: (payload: SessionTitleUpdatedEvent) => void;
   onFilesChanged?: (payload: SessionFilesChangedEvent) => void;
+  onAvailableCommands?: (payload: AvailableCommandsEvent) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();
@@ -1098,4 +1102,57 @@ export async function previewSearchMentions(input: {
         c.insertText.toLowerCase().includes(q)
     )
     .slice(0, input.limit ?? 30);
+}
+
+const PREVIEW_SLASH_COMMANDS: SlashCommandInfo[] = [
+  { name: "compact", command: "/compact", description: "Compact conversation history to free up the context window", shortcut: null, argumentHint: "[instructions]", source: "builtin", execution: "core_action" },
+  { name: "diff", command: "/diff", description: "Open the Files Changed diff view for the active session", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "context", command: "/context", description: "Inspect active context window fill ratio and token budget", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "effort", command: "/effort", description: "Change reasoning effort level for the active session", shortcut: null, argumentHint: "<low|medium|high|extra|max>", source: "builtin", execution: "core_action" },
+  { name: "fork", command: "/fork", description: "Branch the current conversation into a new session", shortcut: null, argumentHint: "[title]", source: "builtin", execution: "core_action" },
+  { name: "clear", command: "/clear", description: "Clear local transcript and start a fresh context", shortcut: null, argumentHint: null, source: "builtin", execution: "core_action" },
+  { name: "btw", command: "/btw", description: "Ask a quick side question without interrupting the active turn", shortcut: null, argumentHint: "<question>", source: "builtin", execution: "core_action" },
+  { name: "codesearch", command: "/codesearch", description: "Search symbols and code patterns across the workspace", shortcut: null, argumentHint: "<query>", source: "builtin", execution: "prompt_passthrough" },
+  { name: "learn", command: "/learn", description: "Capture reusable rules or skills from recent corrections", shortcut: null, argumentHint: "[topic]", source: "builtin", execution: "prompt_passthrough" },
+  { name: "grill-me", command: "/grill-me", description: "Align on requirements and design decisions through targeted questions", shortcut: null, argumentHint: "[topic]", source: "builtin", execution: "prompt_passthrough" },
+];
+
+export async function previewListSlashCommands(): Promise<SlashCommandInfo[]> {
+  return PREVIEW_SLASH_COMMANDS.map((c) => ({ ...c }));
+}
+
+export async function previewForkSession(
+  sessionId: string
+): Promise<SessionState> {
+  const base = previewSessionsById.get(sessionId) ?? activeSession;
+  if (!base) {
+    throw { code: "SESSION_NOT_FOUND", message: "Session not found", details: sessionId };
+  }
+  const forked: SessionState = {
+    ...base,
+    sessionId: `sess-fork-${Date.now()}`,
+    conversationId: `conv-fork-${Date.now()}`,
+    status: "idle",
+  };
+  previewSessionsById.set(forked.sessionId, forked);
+  activeSession = forked;
+  emit("onSessionState", forked);
+  return forked;
+}
+
+export async function previewAskBtw(
+  sessionId: string,
+  question: string
+): Promise<BtwResponse> {
+  const clean = question.trim();
+  if (!clean) {
+    throw { code: "INVALID_INPUT", message: "Side question cannot be empty", details: null };
+  }
+  return {
+    sessionId,
+    question: clean,
+    answer: `Preview /btw answer for: "${clean}"`,
+    durationMs: 120,
+    usage: null,
+  };
 }

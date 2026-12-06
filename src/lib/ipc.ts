@@ -3,10 +3,12 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "./desktop";
 import {
   previewAddWorkspace,
+  previewAskBtw,
   previewCancelTurn,
   previewCheckHealth,
   previewCloseSession,
   previewDeleteSession,
+  previewForkSession,
   previewGetNotificationPreferences,
   previewGetPaneLayout,
   previewGetPreference,
@@ -18,6 +20,7 @@ import {
   previewListModels,
   previewListPlugins,
   previewListSessions,
+  previewListSlashCommands,
   previewListWorkspaceDir,
   previewListWorkspaceRules,
   previewListWorkspaces,
@@ -57,6 +60,7 @@ export const AGY_EVENTS = {
   SESSION_HISTORY: "agy://session-history",
   SESSION_TITLE_UPDATED: "agy://session-title-updated",
   FILES_CHANGED: "agy://files-changed",
+  AVAILABLE_COMMANDS: "agy://available-commands",
 } as const;
 
 export const PREF_KEYS = {
@@ -395,6 +399,32 @@ export interface PromptMention {
   kind: MentionKind;
   target: string;
   label?: string | null;
+}
+
+export type SlashCommandSource = "builtin" | "acp";
+export type SlashCommandExecution = "core_action" | "prompt_passthrough";
+
+export interface SlashCommandInfo {
+  name: string;
+  command: string;
+  description: string;
+  shortcut: string | null;
+  argumentHint: string | null;
+  source: SlashCommandSource;
+  execution: SlashCommandExecution;
+}
+
+export interface AvailableCommandsEvent {
+  sessionId: string;
+  commands: SlashCommandInfo[];
+}
+
+export interface BtwResponse {
+  sessionId: string;
+  question: string;
+  answer: string;
+  durationMs: number;
+  usage: TokenUsage | null;
 }
 
 export interface TextDeltaEvent {
@@ -966,6 +996,37 @@ export async function searchMentions(input: {
   });
 }
 
+export async function listSlashCommands(
+  sessionId?: string | null
+): Promise<SlashCommandInfo[]> {
+  if (!isTauriRuntime()) return previewListSlashCommands();
+  return invoke<SlashCommandInfo[]>("list_slash_commands", {
+    sessionId: sessionId ?? null,
+  });
+}
+
+export async function forkSession(input: {
+  sessionId: string;
+  title?: string;
+}): Promise<SessionState> {
+  if (!isTauriRuntime()) return previewForkSession(input.sessionId);
+  return invoke<SessionState>("fork_session", {
+    sessionId: input.sessionId,
+    title: input.title ?? null,
+  });
+}
+
+export async function askBtw(input: {
+  sessionId: string;
+  question: string;
+}): Promise<BtwResponse> {
+  if (!isTauriRuntime()) return previewAskBtw(input.sessionId, input.question);
+  return invoke<BtwResponse>("ask_btw", {
+    sessionId: input.sessionId,
+    question: input.question,
+  });
+}
+
 export async function subscribeCoreEvents(
   handlers: CoreEventHandlers
 ): Promise<() => void> {
@@ -1059,6 +1120,14 @@ export async function subscribeCoreEvents(
     const fn = handlers.onFilesChanged;
     unlisteners.push(
       await listen<SessionFilesChangedEvent>(AGY_EVENTS.FILES_CHANGED, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onAvailableCommands) {
+    const fn = handlers.onAvailableCommands;
+    unlisteners.push(
+      await listen<AvailableCommandsEvent>(AGY_EVENTS.AVAILABLE_COMMANDS, (e) =>
         fn(e.payload)
       )
     );

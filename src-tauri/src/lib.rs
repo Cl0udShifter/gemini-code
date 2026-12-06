@@ -13,10 +13,10 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
-    build_desktop_notification, CoreEvent, EVENT_CONTEXT_UPDATE, EVENT_FILES_CHANGED,
-    EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY, EVENT_SESSION_STATE,
-    EVENT_SESSION_TITLE_UPDATED, EVENT_STDERR_LINE, EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE,
-    EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
+    build_desktop_notification, CoreEvent, EVENT_AVAILABLE_COMMANDS, EVENT_CONTEXT_UPDATE,
+    EVENT_FILES_CHANGED, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY,
+    EVENT_SESSION_STATE, EVENT_SESSION_TITLE_UPDATED, EVENT_STDERR_LINE, EVENT_TEXT_DELTA,
+    EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
@@ -92,6 +92,9 @@ impl EventSink for TauriEventSink {
             CoreEvent::FilesChanged(p) => {
                 let _ = self.app.emit(EVENT_FILES_CHANGED, p);
             }
+            CoreEvent::AvailableCommands(p) => {
+                let _ = self.app.emit(EVENT_AVAILABLE_COMMANDS, p);
+            }
         }
     }
 }
@@ -166,7 +169,10 @@ pub fn run() {
             commands::search_workspace_files,
             commands::read_workspace_file,
             commands::list_workspace_rules,
-            commands::search_mentions
+            commands::search_mentions,
+            commands::list_slash_commands,
+            commands::fork_session,
+            commands::ask_btw
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

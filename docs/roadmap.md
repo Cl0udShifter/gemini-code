@@ -47,9 +47,9 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
   - [x] `@arquivo` e `@pasta` (busca fuzzy no workspace ativo)
   - [x] `@sessao` (referenciar conversa anterior)
   - [x] `@mcp` e `@rule` (injetar contexto de servidores MCP ou regras locais)
-- [ ] **Menu de `/` Slash Commands com typeahead**:
-  - [ ] Listar comandos suportados pelo `agy` com descricao e atalho (`/compact`, `/diff`, `/context`, `/effort`, `/fork`, `/clear`, `/btw`, `/codesearch`, `/learn`, `/grill-me`)
-  - [ ] Execucao integrada de `/fork` (ramificar conversa atual em nova sessao) e `/btw` (pergunta lateral rapida sem interromper o turno principal)
+- [x] **Menu de `/` Slash Commands com typeahead**:
+  - [x] Listar comandos suportados pelo `agy` com descricao e atalho (`/compact`, `/diff`, `/context`, `/effort`, `/fork`, `/clear`, `/btw`, `/codesearch`, `/learn`, `/grill-me`)
+  - [x] Execucao integrada de `/fork` (ramificar conversa atual em nova sessao) e `/btw` (pergunta lateral rapida sem interromper o turno principal)
 - [ ] **Upload e colagem de midia (`Ctrl+V` e drag-and-drop)**:
   - [ ] Colar screenshots da area de transferencia ou arrastar imagens/arquivos para o composer enviando blocos `image` / `resource` via `agy acp`
 - [ ] **Auxiliary Pane (estilo Antigravity 2.0)**:

@@ -6,8 +6,9 @@ use crate::core::{
     sanitize_acp_title, AccountQuotaSnapshot, AgentOption, ChangedFileStatus, CoreEvent,
     EffortLevel, ExecutionMode, FileDiff, HistoryItem, McpServerInfo, ModelOption,
     PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket, QuotaGroup,
-    SessionChangedFile, SessionFilesChangedEvent, TextDeltaEvent, TokenUsage, ToolCallState,
-    ToolCallStatus, ToolUpdateEvent, UsageUpdateEvent,
+    SessionChangedFile, SessionFilesChangedEvent, SlashCommandExecution, SlashCommandInfo,
+    SlashCommandSource, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus,
+    ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -72,6 +73,19 @@ pub fn build_session_load_request(id: u64, conversation_id: &str, workspace_path
         "method": "session/load",
         "params": {
             "sessionId": conversation_id,
+            "cwd": workspace_path,
+            "mcpServers": []
+        }
+    })
+}
+
+pub fn build_session_fork_request(id: u64, acp_session_id: &str, workspace_path: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "session/fork",
+        "params": {
+            "sessionId": acp_session_id,
             "cwd": workspace_path,
             "mcpServers": []
         }
@@ -294,6 +308,19 @@ pub struct ReplayAccumulator {
 impl ReplayAccumulator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn from_items(items: Vec<HistoryItem>) -> Self {
+        let mut tool_indices = HashMap::new();
+        for (idx, item) in items.iter().enumerate() {
+            if let HistoryItem::Tool { tool } = item {
+                tool_indices.insert(tool.call_id.clone(), idx);
+            }
+        }
+        Self {
+            items,
+            tool_indices,
+        }
     }
 
     pub fn push_user_message(&mut self, text: String) {
@@ -934,6 +961,52 @@ pub fn extract_token_usage(value: &Value) -> Option<TokenUsage> {
         cache_read_tokens,
         total_tokens,
     })
+}
+
+/// Extracts dynamic slash commands from an ACP `available_commands_update` notification.
+pub fn parse_available_commands_update(params: &Value) -> Option<Vec<SlashCommandInfo>> {
+    let update = params.get("update").unwrap_or(params);
+    let kind = update
+        .get("sessionUpdate")
+        .or_else(|| update.get("type"))
+        .and_then(Value::as_str)?;
+    if kind != "available_commands_update" {
+        return None;
+    }
+    let raw_list = update.get("availableCommands").and_then(Value::as_array)?;
+    let mut out = Vec::with_capacity(raw_list.len());
+    for item in raw_list {
+        let Some(raw_name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = raw_name.trim().trim_start_matches('/').to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let argument_hint = item
+            .get("input")
+            .and_then(|i| i.get("hint"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        out.push(SlashCommandInfo {
+            command: format!("/{name}"),
+            name,
+            description,
+            shortcut: None,
+            argument_hint,
+            source: SlashCommandSource::Acp,
+            execution: SlashCommandExecution::PromptPassthrough,
+        });
+    }
+    Some(out)
 }
 
 /// Extracts a human-readable session title from a `session/new` or `session/load` RPC response.
@@ -1870,5 +1943,38 @@ Installed plugins:
 
         assert_eq!(snap.total_additions, 4);
         assert_eq!(snap.total_deletions, 1);
+    }
+
+    #[test]
+    fn parses_available_commands_update_and_builds_session_fork_request() {
+        let notif = json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
+                    { "name": "compact", "description": "Compact conversation now." },
+                    {
+                        "name": "/grill-me",
+                        "description": "Interview me to align on a plan.",
+                        "input": { "hint": "<topic>" }
+                    }
+                ]
+            }
+        });
+        let cmds = parse_available_commands_update(&notif).expect("parsed commands");
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0].command, "/compact");
+        assert_eq!(cmds[1].name, "grill-me");
+        assert_eq!(cmds[1].argument_hint.as_deref(), Some("<topic>"));
+
+        let other = json!({
+            "update": { "sessionUpdate": "usage_update", "used": 100 }
+        });
+        assert!(parse_available_commands_update(&other).is_none());
+
+        let fork_req = build_session_fork_request(9, "conv-123", "C:\\repo");
+        assert_eq!(fork_req["method"], "session/fork");
+        assert_eq!(fork_req["params"]["sessionId"], "conv-123");
+        assert_eq!(fork_req["params"]["cwd"], "C:\\repo");
     }
 }

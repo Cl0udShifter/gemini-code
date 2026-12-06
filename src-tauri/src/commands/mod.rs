@@ -8,12 +8,12 @@ use crate::agy::session_manager::{
     SessionManager, StartSessionInput, UpdateSessionOptionsInput,
 };
 use crate::core::{
-    now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
-    EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, MentionCandidate, MentionKind,
-    ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences, PermissionDecision,
-    PluginInfo, PromptMention, SessionContextStatus, SessionFilesChangedEvent, SessionState,
-    SessionSummary, TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent,
-    WorkspaceFileMatch, WorkspaceRuleInfo,
+    now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, BtwResponse,
+    CliSettingsDocument, EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, MentionCandidate,
+    MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences,
+    PermissionDecision, PluginInfo, PromptMention, SessionContextStatus, SessionFilesChangedEvent,
+    SessionState, SessionSummary, SlashCommandInfo, TokenUsage, Workspace, WorkspaceDirEntry,
+    WorkspaceFileContent, WorkspaceFileMatch, WorkspaceRuleInfo,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::mentions;
@@ -476,6 +476,32 @@ pub async fn compact_session(
     instructions: Option<String>,
 ) -> Result<(), AppError> {
     manager.compact_session(&session_id, instructions).await
+}
+
+#[tauri::command]
+pub async fn list_slash_commands(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: Option<String>,
+) -> Result<Vec<SlashCommandInfo>, AppError> {
+    manager.list_slash_commands(session_id.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn fork_session(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    title: Option<String>,
+) -> Result<SessionState, AppError> {
+    manager.fork_session(&session_id, title).await
+}
+
+#[tauri::command]
+pub async fn ask_btw(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    question: String,
+) -> Result<BtwResponse, AppError> {
+    manager.ask_btw(&session_id, question).await
 }
 
 #[tauri::command]

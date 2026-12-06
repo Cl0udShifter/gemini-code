@@ -15,6 +15,7 @@ pub const EVENT_CONTEXT_UPDATE: &str = "agy://context-update";
 pub const EVENT_SESSION_HISTORY: &str = "agy://session-history";
 pub const EVENT_SESSION_TITLE_UPDATED: &str = "agy://session-title-updated";
 pub const EVENT_FILES_CHANGED: &str = "agy://files-changed";
+pub const EVENT_AVAILABLE_COMMANDS: &str = "agy://available-commands";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -783,6 +784,188 @@ pub struct PromptMention {
     pub label: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SlashCommandSource {
+    Builtin,
+    Acp,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SlashCommandExecution {
+    CoreAction,
+    PromptPassthrough,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommandInfo {
+    pub name: String,
+    pub command: String,
+    pub description: String,
+    pub shortcut: Option<String>,
+    pub argument_hint: Option<String>,
+    pub source: SlashCommandSource,
+    pub execution: SlashCommandExecution,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AvailableCommandsEvent {
+    pub session_id: String,
+    pub commands: Vec<SlashCommandInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BtwResponse {
+    pub session_id: String,
+    pub question: String,
+    pub answer: String,
+    pub duration_ms: u64,
+    pub usage: Option<TokenUsage>,
+}
+
+pub fn builtin_slash_commands() -> Vec<SlashCommandInfo> {
+    vec![
+        SlashCommandInfo {
+            name: "compact".to_string(),
+            command: "/compact".to_string(),
+            description: "Compact conversation history to free up the context window".to_string(),
+            shortcut: None,
+            argument_hint: Some("[instructions]".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "diff".to_string(),
+            command: "/diff".to_string(),
+            description: "Open the Files Changed diff view for the active session".to_string(),
+            shortcut: None,
+            argument_hint: None,
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "context".to_string(),
+            command: "/context".to_string(),
+            description: "Inspect active context window fill ratio and token budget".to_string(),
+            shortcut: None,
+            argument_hint: None,
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "effort".to_string(),
+            command: "/effort".to_string(),
+            description: "Change reasoning effort level for the active session".to_string(),
+            shortcut: None,
+            argument_hint: Some("<low|medium|high|extra|max>".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "fork".to_string(),
+            command: "/fork".to_string(),
+            description: "Branch the current conversation into a new session".to_string(),
+            shortcut: None,
+            argument_hint: Some("[title]".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "clear".to_string(),
+            command: "/clear".to_string(),
+            description: "Clear local transcript and start a fresh context".to_string(),
+            shortcut: None,
+            argument_hint: None,
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "btw".to_string(),
+            command: "/btw".to_string(),
+            description: "Ask a quick side question without interrupting the active turn".to_string(),
+            shortcut: None,
+            argument_hint: Some("<question>".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::CoreAction,
+        },
+        SlashCommandInfo {
+            name: "codesearch".to_string(),
+            command: "/codesearch".to_string(),
+            description: "Search symbols and code patterns across the workspace".to_string(),
+            shortcut: None,
+            argument_hint: Some("<query>".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::PromptPassthrough,
+        },
+        SlashCommandInfo {
+            name: "learn".to_string(),
+            command: "/learn".to_string(),
+            description: "Capture reusable rules or skills from recent corrections".to_string(),
+            shortcut: None,
+            argument_hint: Some("[topic]".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::PromptPassthrough,
+        },
+        SlashCommandInfo {
+            name: "grill-me".to_string(),
+            command: "/grill-me".to_string(),
+            description: "Align on requirements and design decisions through targeted questions"
+                .to_string(),
+            shortcut: None,
+            argument_hint: Some("[topic]".to_string()),
+            source: SlashCommandSource::Builtin,
+            execution: SlashCommandExecution::PromptPassthrough,
+        },
+    ]
+}
+
+/// Merges dynamic ACP `available_commands_update` entries with built-in commands,
+/// deduplicating by lowercase name and preserving built-in Core action routing.
+pub fn merge_slash_commands(acp_commands: &[SlashCommandInfo]) -> Vec<SlashCommandInfo> {
+    use std::collections::HashMap;
+
+    let mut merged = builtin_slash_commands();
+    let mut index_by_name: HashMap<String, usize> = merged
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.name.to_ascii_lowercase(), i))
+        .collect();
+
+    for cmd in acp_commands {
+        let key = cmd.name.trim().trim_start_matches('/').to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&idx) = index_by_name.get(&key) {
+            // Keep built-in execution/shortcut/argument_hint, optionally enriching empty descriptions.
+            if merged[idx].description.is_empty() && !cmd.description.trim().is_empty() {
+                merged[idx].description = cmd.description.trim().to_string();
+            }
+            if merged[idx].argument_hint.is_none() && cmd.argument_hint.is_some() {
+                merged[idx].argument_hint = cmd.argument_hint.clone();
+            }
+        } else {
+            let idx = merged.len();
+            index_by_name.insert(key.clone(), idx);
+            merged.push(SlashCommandInfo {
+                name: key.clone(),
+                command: format!("/{key}"),
+                description: cmd.description.trim().to_string(),
+                shortcut: cmd.shortcut.clone(),
+                argument_hint: cmd.argument_hint.clone(),
+                source: SlashCommandSource::Acp,
+                execution: SlashCommandExecution::PromptPassthrough,
+            });
+        }
+    }
+
+    merged
+}
+
 impl Default for MultiPaneLayout {
     fn default() -> Self {
         Self {
@@ -952,6 +1135,7 @@ pub enum CoreEvent {
     SessionHistory(SessionHistoryEvent),
     SessionTitleUpdated(SessionTitleUpdatedEvent),
     FilesChanged(SessionFilesChangedEvent),
+    AvailableCommands(AvailableCommandsEvent),
 }
 
 pub fn now_unix_ms() -> i64 {
@@ -1238,5 +1422,41 @@ mod tests {
         .validated()
         .unwrap_err();
         assert_eq!(dup.to_payload().code, ErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn merges_builtin_and_acp_slash_commands_without_duplicates() {
+        let acp = vec![
+            SlashCommandInfo {
+                name: "compact".to_string(),
+                command: "/compact".to_string(),
+                description: "ACP compact description".to_string(),
+                shortcut: None,
+                argument_hint: None,
+                source: SlashCommandSource::Acp,
+                execution: SlashCommandExecution::PromptPassthrough,
+            },
+            SlashCommandInfo {
+                name: "plan".to_string(),
+                command: "/plan".to_string(),
+                description: "Plan carefully before executing a task.".to_string(),
+                shortcut: None,
+                argument_hint: None,
+                source: SlashCommandSource::Acp,
+                execution: SlashCommandExecution::PromptPassthrough,
+            },
+        ];
+
+        let merged = merge_slash_commands(&acp);
+        // Should not duplicate `compact` and should preserve its CoreAction execution
+        let compacts: Vec<_> = merged.iter().filter(|c| c.name == "compact").collect();
+        assert_eq!(compacts.len(), 1);
+        assert_eq!(compacts[0].execution, SlashCommandExecution::CoreAction);
+        assert_eq!(compacts[0].source, SlashCommandSource::Builtin);
+
+        // Should include all 10 built-ins plus dynamic `plan`
+        assert!(merged.iter().any(|c| c.name == "fork" && c.execution == SlashCommandExecution::CoreAction));
+        assert!(merged.iter().any(|c| c.name == "btw" && c.execution == SlashCommandExecution::CoreAction));
+        assert!(merged.iter().any(|c| c.name == "plan" && c.source == SlashCommandSource::Acp));
     }
 }
