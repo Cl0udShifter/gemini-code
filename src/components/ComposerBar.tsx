@@ -258,6 +258,17 @@ export function ComposerBar({
       }
     }
 
+    if (
+      e.key === "Backspace" &&
+      selectedMentions.length > 0 &&
+      (e.currentTarget.selectionStart ?? 0) === 0 &&
+      (e.currentTarget.selectionEnd ?? 0) === 0
+    ) {
+      e.preventDefault();
+      setSelectedMentions((prev) => prev.slice(0, -1));
+      return;
+    }
+
     if (e.key === "Enter") {
       if (e.ctrlKey || e.metaKey || !e.shiftKey) {
         e.preventDefault();
@@ -530,45 +541,9 @@ export function ComposerBar({
           </div>
         ) : null}
 
-        {/* Selected Mentions & Attached Files */}
-        {selectedMentions.length > 0 || attachments.length > 0 ? (
+        {/* Attached Files */}
+        {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 mb-2">
-            {selectedMentions.map((item) => {
-              const meta = MENTION_KIND_META[item.kind];
-              const chipLabel = item.label || item.target;
-              return (
-                <span
-                  key={`${item.kind}:${item.target}`}
-                  data-mention-chip="true"
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px] select-none"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    border: "1px solid var(--border-strong)",
-                    borderLeft: `2px solid ${meta.color}`,
-                    color: "var(--fg-primary)",
-                  }}
-                >
-                  <span
-                    className="text-[10px] font-semibold tracking-[0.04em]"
-                    style={{ color: meta.color }}
-                  >
-                    {meta.badge}
-                  </span>
-                  <span className="truncate max-w-[220px]" title={item.target}>
-                    {chipLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveMention(item)}
-                    className="bg-transparent border-0 p-0 cursor-pointer text-[11px] hover:text-[#EB6F6F]"
-                    style={{ color: "var(--fg-muted)" }}
-                    aria-label={`Remover mencao ${chipLabel}`}
-                  >
-                    x
-                  </button>
-                </span>
-              );
-            })}
             {attachments.map((file) => (
               <span
                 key={file}
@@ -600,6 +575,12 @@ export function ComposerBar({
 
         {/* Prompt Container */}
         <div
+          data-prompt-container="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              textareaRef.current?.focus();
+            }
+          }}
           className="flex items-end gap-2.5 px-3 py-2 rounded-[3px] transition-colors focus-within:border-[#E59A63]"
           style={{
             backgroundColor: "var(--bg-input)",
@@ -614,36 +595,86 @@ export function ComposerBar({
             &gt;
           </span>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={text}
-            disabled={disabled}
-            onChange={(e) => {
-              setText(e.target.value);
-              setCaretPos(e.target.selectionStart ?? e.target.value.length);
-            }}
-            onSelect={(e) => {
-              const target = e.currentTarget;
-              setCaretPos(target.selectionStart ?? target.value.length);
-            }}
-            onKeyUp={(e) => {
-              const target = e.currentTarget;
-              setCaretPos(target.selectionStart ?? target.value.length);
-            }}
+          <div
+            className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5"
             onClick={(e) => {
-              const target = e.currentTarget;
-              setCaretPos(target.selectionStart ?? target.value.length);
+              if (e.target === e.currentTarget) {
+                textareaRef.current?.focus();
+              }
             }}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            aria-label="Prompt para o agy"
-            className="tui-composer-input tui-scroll flex-1 bg-transparent border-0 outline-none text-[13.5px] leading-[1.55] p-0 m-0"
-            style={{
-              color: "var(--fg-primary)",
-              fontFamily: "var(--font-tui)",
-            }}
-          />
+          >
+            {selectedMentions.map((item) => {
+              const meta = MENTION_KIND_META[item.kind];
+              const chipLabel = item.label || item.target;
+              return (
+                <span
+                  key={`${item.kind}:${item.target}`}
+                  data-mention-chip="true"
+                  className="inline-flex items-center gap-1.5 px-1.5 h-[22px] rounded-[2px] text-[11.5px] leading-none select-none shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    border: "1px solid var(--border-strong)",
+                    borderLeft: `2px solid ${meta.color}`,
+                    color: "var(--fg-primary)",
+                  }}
+                >
+                  <span
+                    className="text-[10px] font-semibold tracking-[0.04em]"
+                    style={{ color: meta.color }}
+                  >
+                    {meta.badge}
+                  </span>
+                  <span className="truncate max-w-[200px]" title={item.target}>
+                    {chipLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveMention(item);
+                      textareaRef.current?.focus();
+                    }}
+                    className="bg-transparent border-0 p-0 cursor-pointer text-[11px] hover:text-[#EB6F6F]"
+                    style={{ color: "var(--fg-muted)" }}
+                    aria-label={`Remover mencao ${chipLabel}`}
+                  >
+                    x
+                  </button>
+                </span>
+              );
+            })}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={text}
+              disabled={disabled}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCaretPos(e.target.selectionStart ?? e.target.value.length);
+              }}
+              onSelect={(e) => {
+                const target = e.currentTarget;
+                setCaretPos(target.selectionStart ?? target.value.length);
+              }}
+              onKeyUp={(e) => {
+                const target = e.currentTarget;
+                setCaretPos(target.selectionStart ?? target.value.length);
+              }}
+              onClick={(e) => {
+                const target = e.currentTarget;
+                setCaretPos(target.selectionStart ?? target.value.length);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder={selectedMentions.length > 0 ? "" : placeholder}
+              aria-label="Prompt para o agy"
+              className="tui-composer-input tui-scroll flex-1 min-w-[140px] bg-transparent border-0 outline-none text-[13.5px] leading-[1.55] p-0 m-0"
+              style={{
+                color: "var(--fg-primary)",
+                fontFamily: "var(--font-tui)",
+              }}
+            />
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {isTauriRuntime() ? (

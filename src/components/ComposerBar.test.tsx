@@ -116,9 +116,11 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
 
     expect(textarea.value).toBe("revise ");
-    expect(container.querySelector('[data-mention-chip="true"]')).toBeTruthy();
-    expect(container.textContent).toContain("RULE");
-    expect(container.textContent).toContain("AGENTS.md");
+    const promptContainer = container.querySelector('[data-prompt-container="true"]');
+    expect(promptContainer).toBeTruthy();
+    expect(promptContainer!.querySelector('[data-mention-chip="true"]')).toBeTruthy();
+    expect(promptContainer!.textContent).toContain("RULE");
+    expect(promptContainer!.textContent).toContain("AGENTS.md");
 
     // Submit prompt
     await act(async () => {
@@ -170,7 +172,7 @@ describe("ComposerBar @ mentions autocomplete", () => {
 
     expect(container.querySelector('[role="listbox"]')).toBeTruthy();
 
-    // Select first candidate (App.tsx): replaces @App with chip only
+    // Select first candidate (App.tsx): replaces @App with inline chip inside prompt bar
     const firstOpt = container.querySelector('[role="option"]') as HTMLButtonElement;
     expect(firstOpt).toBeTruthy();
     await act(async () => {
@@ -178,21 +180,26 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
 
     expect(textarea.value).toBe("ver ");
-    expect(container.querySelector('[data-mention-chip="true"]')).toBeTruthy();
+    const promptContainer = container.querySelector('[data-prompt-container="true"]');
+    expect(promptContainer!.querySelector('[data-mention-chip="true"]')).toBeTruthy();
 
-    // Remove chip
-    const removeBtn = container.querySelector(
-      'button[aria-label="Remover mencao App.tsx"]'
-    ) as HTMLButtonElement | null;
-    expect(removeBtn).toBeTruthy();
+    // Remove chip with Backspace when caret is at index 0
     await act(async () => {
-      removeBtn!.click();
+      setNativeTextareaValue(textarea, "");
+    });
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = 0;
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Backspace",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
     });
 
-    expect(textarea.value).toBe("ver ");
-    expect(
-      container.querySelector('button[aria-label="Remover mencao App.tsx"]')
-    ).toBeNull();
+    expect(promptContainer!.querySelector('[data-mention-chip="true"]')).toBeNull();
 
     // Open again, verify ArrowDown scrolls highlighted option into view, then dismiss via Escape
     await act(async () => {
