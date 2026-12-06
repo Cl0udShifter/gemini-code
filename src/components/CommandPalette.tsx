@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EFFORT_LEVELS,
   EXECUTION_MODES,
+  type DiffViewMode,
   type EffortLevel,
   type ExecutionMode,
   type LayoutPreset,
@@ -29,12 +30,16 @@ interface CommandPaletteProps {
   models: ModelOption[];
   notificationsEnabled: boolean;
   paneCount: number;
+  changedFilesCount: number;
+  diffViewMode: DiffViewMode;
   onClose: () => void;
   onNewSession: () => void;
   onSelectSession: (summary: SessionSummary) => void;
   onPinActiveSession: () => void;
   onOpenContext: () => void;
   onOpenQuickOpen: () => void;
+  onOpenFilesChanged: () => void;
+  onToggleDiffViewMode: () => void;
   onCompactSession: () => void;
   onSetLayoutPreset: (preset: LayoutPreset) => void;
   onSplitPane: () => void;
@@ -58,12 +63,16 @@ export function CommandPalette({
   models,
   notificationsEnabled,
   paneCount,
+  changedFilesCount,
+  diffViewMode,
   onClose,
   onNewSession,
   onSelectSession,
   onPinActiveSession,
   onOpenContext,
   onOpenQuickOpen,
+  onOpenFilesChanged,
+  onToggleDiffViewMode,
   onCompactSession,
   onSetLayoutPreset,
   onSplitPane,
@@ -165,6 +174,25 @@ export function CommandPalette({
         group: "Layout",
         label: "Layout: 2x2 (quadruplo)",
         run: () => onSetLayoutPreset("2x2"),
+      },
+      {
+        id: "action-files-changed",
+        group: "Acoes",
+        label:
+          changedFilesCount > 0
+            ? `Abrir Files Changed (${changedFilesCount} arquivos)`
+            : "Abrir Files Changed",
+        detail: "Lista consolidada de arquivos alterados na sessao",
+        run: onOpenFilesChanged,
+      },
+      {
+        id: "action-toggle-diff-view",
+        group: "Acoes",
+        label:
+          diffViewMode === "unified"
+            ? "Alternar diff para side-by-side (split)"
+            : "Alternar diff para unified",
+        run: onToggleDiffViewMode,
       },
       {
         id: "action-toggle-sidebar",
@@ -284,12 +312,16 @@ export function CommandPalette({
     return base;
   }, [
     activeSessionSummary,
+    changedFilesCount,
+    diffViewMode,
     models,
     notificationsEnabled,
     onClosePane,
     onCompactSession,
     onNewSession,
     onOpenContext,
+    onOpenFilesChanged,
+    onToggleDiffViewMode,
     onOpenQuickOpen,
     onPinActiveSession,
     onSelectEffort,

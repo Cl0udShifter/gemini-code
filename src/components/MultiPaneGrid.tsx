@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type {
+  DiffViewMode,
   ErrorPayload,
   FileDiff,
   MultiPaneLayout,
@@ -12,6 +13,7 @@ import type {
   PaneDescriptor,
   PermissionDecision,
   SessionContextStatus,
+  SessionFilesChangedEvent,
   SessionState,
   SessionSummary,
   Workspace,
@@ -41,6 +43,9 @@ interface MultiPaneGridProps {
   compacting: boolean;
   composerInsert: ComposerDraftInsert | null;
   recentDiffs: Record<string, FileDiff>;
+  sessionFilesChanged: SessionFilesChangedEvent | null;
+  diffViewMode: DiffViewMode;
+  onChangeDiffViewMode: (mode: DiffViewMode) => void;
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onChangePaneContent: (paneId: string, content: PaneContent) => void;
@@ -83,6 +88,9 @@ export function MultiPaneGrid({
   compacting,
   composerInsert,
   recentDiffs,
+  sessionFilesChanged,
+  diffViewMode,
+  onChangeDiffViewMode,
   onFocusPane,
   onClosePane,
   onChangePaneContent,
@@ -309,6 +317,9 @@ export function MultiPaneGrid({
             content={pane.content}
             workspacePath={paneWorkspace?.path ?? null}
             recentDiffs={recentDiffs}
+            sessionFilesChanged={sessionFilesChanged}
+            diffViewMode={diffViewMode}
+            onChangeDiffViewMode={onChangeDiffViewMode}
             onUpdateContent={(next) => onChangePaneContent(pane.id, next)}
             onOpenFile={onOpenFile}
           />

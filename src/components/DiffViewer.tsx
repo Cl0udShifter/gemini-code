@@ -1,16 +1,64 @@
 import { useState } from "react";
-import type { FileDiff } from "../lib/ipc";
-import { parseUnifiedDiff } from "../lib/diff";
+import type { DiffViewMode, FileDiff } from "../lib/ipc";
+import { buildSideBySideRows, parseUnifiedDiff, type SideBySideCell } from "../lib/diff";
 import { copyToClipboard } from "../lib/desktop";
 
 interface DiffViewerProps {
   diff: FileDiff;
   compact?: boolean;
+  viewMode?: DiffViewMode;
+  originalText?: string | null;
+  modifiedText?: string | null;
+  fullHeight?: boolean;
 }
 
-export function DiffViewer({ diff, compact = false }: DiffViewerProps) {
+function cellColors(kind: SideBySideCell["kind"]): {
+  bg: string;
+  fg: string;
+  sign: string;
+} {
+  if (kind === "add") {
+    return {
+      bg: "var(--diff-add-bg)",
+      fg: "var(--diff-add-fg)",
+      sign: "var(--diff-add-sign)",
+    };
+  }
+  if (kind === "del") {
+    return {
+      bg: "var(--diff-del-bg)",
+      fg: "var(--diff-del-fg)",
+      sign: "var(--diff-del-sign)",
+    };
+  }
+  if (kind === "empty") {
+    return {
+      bg: "var(--bg-sidebar)",
+      fg: "var(--fg-subtle)",
+      sign: "var(--fg-subtle)",
+    };
+  }
+  return {
+    bg: "transparent",
+    fg: "var(--diff-ctx-fg)",
+    sign: "var(--diff-ln-fg)",
+  };
+}
+
+export function DiffViewer({
+  diff,
+  compact = false,
+  viewMode = "unified",
+  originalText = null,
+  modifiedText = null,
+  fullHeight = false,
+}: DiffViewerProps) {
   const [copied, setCopied] = useState(false);
   const lines = parseUnifiedDiff(diff.hunks);
+  const sideBySideRows =
+    viewMode === "side_by_side"
+      ? buildSideBySideRows(diff.hunks, originalText, modifiedText)
+      : [];
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(diff.hunks);
@@ -22,7 +70,11 @@ export function DiffViewer({ diff, compact = false }: DiffViewerProps) {
 
   return (
     <div
-      className="tui-literal-code overflow-hidden"
+      className={
+        fullHeight
+          ? "tui-literal-code flex-1 flex flex-col min-h-0 overflow-hidden"
+          : "tui-literal-code overflow-hidden"
+      }
       style={{
         backgroundColor: "var(--bg-canvas)",
         borderTop: compact ? "none" : "1px solid var(--border-subtle)",
@@ -30,7 +82,7 @@ export function DiffViewer({ diff, compact = false }: DiffViewerProps) {
     >
       {compact ? null : (
         <div
-          className="flex items-center justify-between px-3 py-1.5 text-[12px]"
+          className="flex items-center justify-between px-3 py-1.5 text-[12px] shrink-0"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderBottom: "1px solid var(--border-subtle)",
@@ -55,13 +107,127 @@ export function DiffViewer({ diff, compact = false }: DiffViewerProps) {
         </div>
       )}
 
-      <div className="tui-scroll overflow-x-auto max-h-[480px] overflow-y-auto py-1">
-        {lines.length === 0 ? (
+      <div
+        className={
+          fullHeight
+            ? "tui-scroll flex-1 overflow-x-auto overflow-y-auto py-1 min-h-0"
+            : "tui-scroll overflow-x-auto max-h-[480px] overflow-y-auto py-1"
+        }
+      >
+        {viewMode === "side_by_side" ? (
+          sideBySideRows.length === 0 ? (
+            <div className="px-3 py-2 text-[12px]" style={{ color: "var(--fg-muted)" }}>
+              Sem linhas de diff para exibir.
+            </div>
+          ) : (
+            <table
+              data-diff-mode="side_by_side"
+              className="w-full table-fixed border-collapse text-[13px] leading-[1.55]"
+            >
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "calc(50% - 64px)" }} />
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "calc(50% - 64px)" }} />
+              </colgroup>
+              <tbody>
+                {sideBySideRows.map((row, index) => {
+                  if (row.kind === "hunk") {
+                    return (
+                      <tr
+                        key={`sbs-hunk-${index}`}
+                        style={{
+                          backgroundColor: "var(--diff-hunk-bg)",
+                          color: "var(--fg-muted)",
+                        }}
+                      >
+                        <td
+                          colSpan={6}
+                          className="px-3 py-0.5 text-[12px] select-none"
+                        >
+                          {row.content}
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  const leftStyle = cellColors(row.left.kind);
+                  const rightStyle = cellColors(row.right.kind);
+
+                  return (
+                    <tr key={`sbs-row-${index}`}>
+                      <td
+                        className="pr-2 pl-2 text-right select-none align-top whitespace-nowrap text-[12px]"
+                        style={{
+                          backgroundColor: leftStyle.bg,
+                          color: "var(--diff-ln-fg)",
+                        }}
+                      >
+                        {row.left.lineNumber}
+                      </td>
+                      <td
+                        className="text-center select-none align-top whitespace-nowrap font-semibold"
+                        style={{
+                          backgroundColor: leftStyle.bg,
+                          color: leftStyle.sign,
+                        }}
+                      >
+                        {row.left.sign}
+                      </td>
+                      <td
+                        className="pr-2 align-top whitespace-pre-wrap break-words"
+                        style={{
+                          backgroundColor: leftStyle.bg,
+                          color: leftStyle.fg,
+                          borderRight: "1px solid var(--border-subtle)",
+                        }}
+                      >
+                        {row.left.content || " "}
+                      </td>
+                      <td
+                        className="pr-2 pl-2 text-right select-none align-top whitespace-nowrap text-[12px]"
+                        style={{
+                          backgroundColor: rightStyle.bg,
+                          color: "var(--diff-ln-fg)",
+                        }}
+                      >
+                        {row.right.lineNumber}
+                      </td>
+                      <td
+                        className="text-center select-none align-top whitespace-nowrap font-semibold"
+                        style={{
+                          backgroundColor: rightStyle.bg,
+                          color: rightStyle.sign,
+                        }}
+                      >
+                        {row.right.sign}
+                      </td>
+                      <td
+                        className="pr-3 align-top whitespace-pre-wrap break-words"
+                        style={{
+                          backgroundColor: rightStyle.bg,
+                          color: rightStyle.fg,
+                        }}
+                      >
+                        {row.right.content || " "}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )
+        ) : lines.length === 0 ? (
           <div className="px-3 py-2 text-[12px]" style={{ color: "var(--fg-muted)" }}>
             Sem linhas de diff para exibir.
           </div>
         ) : (
-          <table className="w-full border-collapse text-[13px] leading-[1.55]">
+          <table
+            data-diff-mode="unified"
+            className="w-full border-collapse text-[13px] leading-[1.55]"
+          >
             <tbody>
               {lines.map((line, index) => {
                 if (line.kind === "hunk") {

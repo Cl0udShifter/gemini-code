@@ -9,21 +9,26 @@ import {
 import {
   readTextFile,
   readWorkspaceFile,
+  type DiffViewMode,
   type ErrorPayload,
   type FileDiff,
   type PaneContent,
+  type SessionFilesChangedEvent,
   type WorkspaceFileContent,
 } from "../lib/ipc";
 import { copyToClipboard, isTauriRuntime, pickTextFileDialog } from "../lib/desktop";
 import { normalizeUnknownError } from "../lib/errors";
 import { tokenColor, tokenizeLine } from "../lib/syntaxHighlight";
-import { DiffViewer } from "./DiffViewer";
+import { FilesChangedPanel } from "./FilesChangedPanel";
 import { MarkdownContent } from "./MarkdownContent";
 
 interface AuxPaneViewProps {
   content: Extract<PaneContent, { kind: "file" | "diff" | "preview" }>;
   workspacePath: string | null;
   recentDiffs: Record<string, FileDiff>;
+  sessionFilesChanged: SessionFilesChangedEvent | null;
+  diffViewMode: DiffViewMode;
+  onChangeDiffViewMode: (mode: DiffViewMode) => void;
   onUpdateContent: (next: PaneContent) => void;
   onOpenFile?: (filePath: string, line?: number | null) => void;
 }
@@ -42,6 +47,9 @@ export function AuxPaneView({
   content,
   workspacePath,
   recentDiffs,
+  sessionFilesChanged,
+  diffViewMode,
+  onChangeDiffViewMode,
   onUpdateContent,
   onOpenFile,
 }: AuxPaneViewProps) {
@@ -196,59 +204,22 @@ export function AuxPaneView({
   };
 
   if (content.kind === "diff") {
-    const diffList = Object.values(recentDiffs);
-    const activeDiff =
-      recentDiffs[content.filePath] ??
-      (content.filePath === "" ? diffList[diffList.length - 1] : undefined);
-
     return (
-      <div
-        className="flex-1 flex flex-col min-h-0"
-        style={{ backgroundColor: "var(--bg-canvas)" }}
-      >
-        <div
-          className="px-3 py-2 flex items-center gap-2 text-[12px] shrink-0"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderBottom: "1px solid var(--border-subtle)",
-          }}
-        >
-          <span style={{ color: "var(--fg-subtle)" }}>DIFF</span>
-          <select
-            value={activeDiff?.path ?? ""}
-            onChange={(e) =>
-              onUpdateContent({
-                ...content,
-                filePath: e.target.value,
-                title: e.target.value.split(/[\\/]/).pop() ?? e.target.value,
-              })
-            }
-            aria-label="Selecionar diff para inspecionar"
-            className="tui-field flex-1 h-[24px] px-2 text-[12px] min-w-0"
-          >
-            <option value="">
-              {diffList.length === 0
-                ? "Nenhum diff capturado nesta sessao"
-                : "Selecione um diff..."}
-            </option>
-            {diffList.map((d) => (
-              <option key={d.path} value={d.path}>
-                {d.path} (+{d.additions} / -{d.deletions})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="tui-scroll flex-1 overflow-y-auto p-3 min-h-0">
-          {activeDiff ? (
-            <DiffViewer diff={activeDiff} />
-          ) : (
-            <div className="py-8 text-center text-[12.5px]" style={{ color: "var(--fg-muted)" }}>
-              Clique em <strong>Abrir no painel</strong> em qualquer diff do chat para inspecionar lado a lado.
-            </div>
-          )}
-        </div>
-      </div>
+      <FilesChangedPanel
+        selectedPath={content.filePath}
+        sessionFilesChanged={sessionFilesChanged}
+        recentDiffs={recentDiffs}
+        diffViewMode={diffViewMode}
+        onSelectPath={(filePath) =>
+          onUpdateContent({
+            ...content,
+            filePath,
+            title: filePath.split(/[\\/]/).pop() ?? filePath,
+          })
+        }
+        onChangeDiffViewMode={onChangeDiffViewMode}
+        onOpenFile={onOpenFile}
+      />
     );
   }
 

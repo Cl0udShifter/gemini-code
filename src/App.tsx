@@ -278,6 +278,19 @@ export function App() {
       ? activeFilePane.content.filePath || null
       : null;
 
+  const changedFilesCount = (() => {
+    const paths = new Set<string>();
+    if (ctrl.sessionFilesChanged) {
+      for (const f of ctrl.sessionFilesChanged.files) {
+        paths.add(f.path);
+      }
+    }
+    for (const p of Object.keys(ctrl.recentDiffs)) {
+      paths.add(p);
+    }
+    return paths.size;
+  })();
+
   const openView = (view: typeof ctrl.activeView) => {
     ctrl.setActiveView(view);
     if (view === "usage") {
@@ -402,6 +415,7 @@ export function App() {
                   )
                 )}
                 sidebarOpen={ctrl.sidebarOpen}
+                changedFilesCount={changedFilesCount}
                 onToggleSidebar={ctrl.toggleSidebar}
                 onOpenAuxPane={ctrl.handleOpenAuxPane}
                 onOpenPalette={() => ctrl.setPaletteOpen(true)}
@@ -425,6 +439,9 @@ export function App() {
                 compacting={ctrl.compacting}
                 composerInsert={ctrl.composerInsert}
                 recentDiffs={ctrl.recentDiffs}
+                sessionFilesChanged={ctrl.sessionFilesChanged}
+                diffViewMode={ctrl.diffViewMode}
+                onChangeDiffViewMode={ctrl.handleSetDiffViewMode}
                 onFocusPane={ctrl.handleFocusPane}
                 onClosePane={ctrl.handleClosePane}
                 onChangePaneContent={ctrl.handleChangePaneContent}
@@ -497,6 +514,8 @@ export function App() {
         models={ctrl.models}
         notificationsEnabled={ctrl.notificationPrefs?.enabled ?? true}
         paneCount={ctrl.paneLayout.panes.length}
+        changedFilesCount={changedFilesCount}
+        diffViewMode={ctrl.diffViewMode}
         onClose={() => ctrl.setPaletteOpen(false)}
         onNewSession={() => void ctrl.handleNewSession()}
         onSelectSession={(s) => void ctrl.handleSelectSession(s)}
@@ -513,6 +532,15 @@ export function App() {
           ctrl.setContextPopoverOpen(true);
         }}
         onOpenQuickOpen={() => setQuickOpenOpen(true)}
+        onOpenFilesChanged={() => {
+          ctrl.setActiveView("session");
+          ctrl.handleOpenAuxPane("diff");
+        }}
+        onToggleDiffViewMode={() =>
+          ctrl.handleSetDiffViewMode(
+            ctrl.diffViewMode === "unified" ? "side_by_side" : "unified"
+          )
+        }
         onCompactSession={() => {
           ctrl.setActiveView("session");
           void ctrl.handleCompactSession();

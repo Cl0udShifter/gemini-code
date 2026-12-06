@@ -10,6 +10,7 @@ import {
   getModelUsageOverview,
   getNotificationPreferences,
   getPaneLayout,
+  getSessionChangedFiles,
   getSessionContext,
   getSessionHistory,
   getUiPreference,
@@ -31,6 +32,7 @@ import {
   updateSessionOptions,
   type AgyHealthStatus,
   type ContextAlertLevel,
+  type DiffViewMode,
   type EffortLevel,
   type ErrorPayload,
   type ExecutionMode,
@@ -43,6 +45,7 @@ import {
   type PaneContent,
   type PermissionDecision,
   type SessionContextStatus,
+  type SessionFilesChangedEvent,
   type SessionState,
   type SessionSummary,
   type StderrLineEvent,
@@ -144,6 +147,9 @@ export function useAppController() {
   const [paneSessions, setPaneSessions] = useState<Record<string, SessionState>>({});
   const [paneEntries, setPaneEntries] = useState<Record<string, TranscriptEntry[]>>({});
   const [recentDiffs, setRecentDiffs] = useState<Record<string, FileDiff>>({});
+  const [sessionFilesChanged, setSessionFilesChanged] =
+    useState<SessionFilesChangedEvent | null>(null);
+  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>("unified");
 
   const [contextStatus, setContextStatus] = useState<SessionContextStatus | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -228,9 +234,17 @@ export function useAppController() {
           }
         })
         .catch(() => undefined);
+      void getSessionChangedFiles(session.sessionId)
+        .then((changed) => {
+          if (activeSessionIdRef.current === changed.sessionId) {
+            setSessionFilesChanged(changed);
+          }
+        })
+        .catch(() => undefined);
     } else {
       setContextStatus(null);
       setDismissedAlertLevel(null);
+      setSessionFilesChanged(null);
     }
   }, [session]);
 
@@ -456,6 +470,7 @@ export function useAppController() {
           savedModelRaw,
           savedEffortRaw,
           savedModeRaw,
+          savedDiffModeRaw,
           healthResult,
         ] = await Promise.all([
           getUiPreference(PREF_KEYS.AGY_BINARY_PATH),
@@ -463,6 +478,7 @@ export function useAppController() {
           getUiPreference(PREF_KEYS.DEFAULT_MODEL),
           getUiPreference(PREF_KEYS.DEFAULT_EFFORT),
           getUiPreference(PREF_KEYS.DEFAULT_MODE),
+          getUiPreference(PREF_KEYS.DIFF_VIEW_MODE),
           checkAgyHealth(explicitOverride, forceRefresh),
         ]);
 
@@ -534,6 +550,17 @@ export function useAppController() {
           }
         }
         preferredModeRef.current = parsedMode;
+
+        if (savedDiffModeRaw) {
+          try {
+            const parsed = JSON.parse(savedDiffModeRaw) as unknown;
+            if (parsed === "unified" || parsed === "side_by_side") {
+              setDiffViewMode(parsed);
+            }
+          } catch {
+            // Ignore malformed preference
+          }
+        }
 
         setHealth(healthResult);
 
@@ -845,6 +872,16 @@ export function useAppController() {
             ...prev,
           ];
         });
+      },
+      onFilesChanged: (ev) => {
+        if (!active) return;
+        if (
+          activeSessionIdRef.current &&
+          ev.sessionId !== activeSessionIdRef.current
+        ) {
+          return;
+        }
+        setSessionFilesChanged(ev);
       },
     }).then((unlisten) => {
       if (active) {
@@ -1769,6 +1806,13 @@ export function useAppController() {
     [activeWorkspace?.path, handleRestartSession, startChatInSecondaryPane]
   );
 
+  const handleSetDiffViewMode = useCallback((mode: DiffViewMode) => {
+    setDiffViewMode(mode);
+    void setUiPreference(PREF_KEYS.DIFF_VIEW_MODE, JSON.stringify(mode)).catch(
+      () => undefined
+    );
+  }, []);
+
   return {
     booting,
     checkingHealth,
@@ -1790,6 +1834,8 @@ export function useAppController() {
     paneSessions,
     paneEntries,
     recentDiffs,
+    sessionFilesChanged,
+    diffViewMode,
     stderrLines,
     unreadStderrWarnings,
     globalError,
@@ -1856,6 +1902,7 @@ export function useAppController() {
     handleOpenAuxPane,
     handleOpenFileInPane,
     handleOpenDiffInPane,
+    handleSetDiffViewMode,
     handleSendPromptInPane,
     handleCancelTurnInPane,
     handleRespondPermissionInPane,

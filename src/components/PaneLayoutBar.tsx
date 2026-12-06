@@ -2,6 +2,7 @@ interface PaneLayoutBarProps {
   paneCount: number;
   activePaneIndex: number;
   sidebarOpen: boolean;
+  changedFilesCount?: number;
   onToggleSidebar: () => void;
   onOpenAuxPane: (kind: "file" | "diff" | "preview") => void;
   onOpenPalette: () => void;
@@ -17,6 +18,7 @@ export function PaneLayoutBar({
   paneCount,
   activePaneIndex,
   sidebarOpen,
+  changedFilesCount = 0,
   onToggleSidebar,
   onOpenAuxPane,
   onOpenPalette,
@@ -61,23 +63,37 @@ export function PaneLayoutBar({
           role="group"
           aria-label="Abrir painel auxiliar dividido"
         >
-          {AUX_PANE_BUTTONS.map((btn) => (
-            <button
-              key={btn.kind}
-              type="button"
-              onClick={() => onOpenAuxPane(btn.kind)}
-              title={btn.title}
-              className="px-2 py-0.5 rounded-[2px] text-[11px] leading-none cursor-pointer hover:text-[#F5F2EE] hover:bg-[#2A2624]"
-              style={{
-                backgroundColor: "transparent",
-                color: "var(--fg-secondary)",
-                border: "none",
-                fontFamily: "var(--font-tui)",
-              }}
-            >
-              {btn.label}
-            </button>
-          ))}
+          {AUX_PANE_BUTTONS.map((btn) => {
+            const showCount = btn.kind === "diff" && changedFilesCount > 0;
+            const title = showCount
+              ? `Dividir tela com Files Changed (${changedFilesCount} ${changedFilesCount === 1 ? "arquivo" : "arquivos"})`
+              : btn.title;
+            return (
+              <button
+                key={btn.kind}
+                type="button"
+                onClick={() => onOpenAuxPane(btn.kind)}
+                title={title}
+                className="px-2 py-0.5 rounded-[2px] text-[11px] leading-none cursor-pointer hover:text-[#F5F2EE] hover:bg-[#2A2624] inline-flex items-center gap-1"
+                style={{
+                  backgroundColor: "transparent",
+                  color: "var(--fg-secondary)",
+                  border: "none",
+                  fontFamily: "var(--font-tui)",
+                }}
+              >
+                <span>{btn.label}</span>
+                {showCount ? (
+                  <span
+                    className="font-semibold"
+                    style={{ color: "var(--accent-amber)" }}
+                  >
+                    {changedFilesCount}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
         </div>
 
         <button

@@ -78,3 +78,138 @@ export function parseUnifiedDiff(hunks: string): ParsedDiffLine[] {
 
   return parsed;
 }
+
+export interface SideBySideCell {
+  kind: "add" | "del" | "ctx" | "empty";
+  lineNumber: string;
+  sign: string;
+  content: string;
+}
+
+export type SideBySideRow =
+  | { kind: "hunk"; content: string }
+  | { kind: "pair"; left: SideBySideCell; right: SideBySideCell };
+
+const EMPTY_CELL: SideBySideCell = {
+  kind: "empty",
+  lineNumber: "",
+  sign: "",
+  content: "",
+};
+
+function splitLinesPreservingContent(text: string): string[] {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!normalized) return [];
+  const lines = normalized.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return lines;
+}
+
+export function buildSideBySideRows(
+  hunks: string,
+  originalText?: string | null,
+  modifiedText?: string | null
+): SideBySideRow[] {
+  const parsed = parseUnifiedDiff(hunks);
+  const rows: SideBySideRow[] = [];
+
+  if (parsed.length === 0) {
+    if (modifiedText != null && originalText == null) {
+      const addLines = splitLinesPreservingContent(modifiedText);
+      return addLines.map((content, idx) => ({
+        kind: "pair",
+        left: EMPTY_CELL,
+        right: {
+          kind: "add",
+          lineNumber: String(idx + 1),
+          sign: "+",
+          content,
+        },
+      }));
+    }
+    if (originalText != null && modifiedText == null) {
+      const delLines = splitLinesPreservingContent(originalText);
+      return delLines.map((content, idx) => ({
+        kind: "pair",
+        left: {
+          kind: "del",
+          lineNumber: String(idx + 1),
+          sign: "-",
+          content,
+        },
+        right: EMPTY_CELL,
+      }));
+    }
+    return rows;
+  }
+
+  let pendingDels: ParsedDiffLine[] = [];
+  let pendingAdds: ParsedDiffLine[] = [];
+
+  const flushPending = () => {
+    const count = Math.max(pendingDels.length, pendingAdds.length);
+    for (let i = 0; i < count; i += 1) {
+      const del = pendingDels[i];
+      const add = pendingAdds[i];
+      rows.push({
+        kind: "pair",
+        left: del
+          ? {
+              kind: "del",
+              lineNumber: del.oldLine,
+              sign: "-",
+              content: del.content,
+            }
+          : EMPTY_CELL,
+        right: add
+          ? {
+              kind: "add",
+              lineNumber: add.newLine,
+              sign: "+",
+              content: add.content,
+            }
+          : EMPTY_CELL,
+      });
+    }
+    pendingDels = [];
+    pendingAdds = [];
+  };
+
+  for (const line of parsed) {
+    if (line.kind === "del") {
+      pendingDels.push(line);
+      continue;
+    }
+    if (line.kind === "add") {
+      pendingAdds.push(line);
+      continue;
+    }
+
+    flushPending();
+
+    if (line.kind === "hunk") {
+      rows.push({ kind: "hunk", content: line.content });
+    } else {
+      rows.push({
+        kind: "pair",
+        left: {
+          kind: "ctx",
+          lineNumber: line.oldLine,
+          sign: " ",
+          content: line.content,
+        },
+        right: {
+          kind: "ctx",
+          lineNumber: line.newLine,
+          sign: " ",
+          content: line.content,
+        },
+      });
+    }
+  }
+
+  flushPending();
+  return rows;
+}
