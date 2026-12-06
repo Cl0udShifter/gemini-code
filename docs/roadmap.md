@@ -17,28 +17,28 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
 ---
 
 ## Milestone 1: Usage de Modelos, Contexto e Continuidade (v0.4)
-- [ ] **Painel de Usage dos Modelos (semanal e janela de 5h)**: acompanhamento visual de consumo por familia de modelos (**Gemini**, **Claude** e **GPT**), combinando tokens/turnos registrados no SQLite local com dados reportados pelo `agy` (`/credits` e uso por sessao)
-- [ ] **Indicador visual de janela de contexto (`/context`)**: barra de preenchimento do contexto da sessao ativa com alerta para compactacao (`/compact`) antes de atingir o limite
-- [ ] **Restauracao real de historico ao retomar sessoes**: carregar mensagens e tool calls anteriores ao reabrir o app ou trocar para uma sessao antiga salva no `agy`
-- [ ] **Notificacoes nativas do Windows**: toast do sistema quando a IA terminar um turno longo ou ficar aguardando aprovacao (`Allow/Deny`) com a janela em segundo plano
-- [ ] **Auto-titulo inteligente de sessoes**: gerar titulo legivel para novas sessoes a partir do primeiro prompt do usuario (ou titulo retornado pelo ACP) em vez de UUID abreviado
+- [x] **Painel de Usage dos Modelos (semanal e janela de 5h)**: acompanhamento visual de consumo por familia de modelos (**Gemini**, **Claude** e **GPT**), combinando tokens/turnos registrados no SQLite local com dados reportados pelo `agy` (`/credits` e uso por sessao)
+- [X] **Indicador visual de janela de contexto (`/context`)**: barra de preenchimento do contexto da sessao ativa com alerta para compactacao (`/compact`) antes de atingir o limite
+- [X] **Restauracao real de historico ao retomar sessoes**: carregar mensagens e tool calls anteriores ao reabrir o app ou trocar para uma sessao antiga salva no `agy`
+- [X] **Notificacoes nativas do Windows**: toast do sistema quando a IA terminar um turno longo ou ficar aguardando aprovacao (`Allow/Deny`) com a janela em segundo plano
+- [X] **Auto-titulo inteligente de sessoes**: gerar titulo legivel para novas sessoes a partir do primeiro prompt do usuario (ou titulo retornado pelo ACP) em vez de UUID abreviado
 
 ---
 
 ## Milestone 2: Multi-Painel e Visualizacao de Arquivos no App (v0.5)
-- [ ] **Layout Multi-Painel (duplo, triplo e quadruplo)**:
-  - [ ] Suporte a layouts `1x1`, `2x1` (duplo), `3 colunas` (triplo) e `2x2` (quadruplo) com divisores redimensionaveis
-  - [ ] Permitir abrir multiplos chats simultaneos (mesmo workspace ou workspaces diferentes) lado a lado
-  - [ ] Permitir misturar paineis de chat com paineis de arquivo, diff ou preview no mesmo grid
-  - [ ] Atalhos de teclado para focar, dividir e fechar paineis (`Ctrl+\`, `Ctrl+1..4`)
-- [ ] **Abertura e visualizacao de arquivos dentro do app**:
-  - [ ] Arvore de arquivos do workspace (file explorer recolhivel) + Quick Open (`Ctrl+P`) com busca fuzzy
-  - [ ] Visualizador interno de codigo com syntax highlighting, numeracao de linhas, busca no arquivo (`Ctrl+F`) e copia rapida
-  - [ ] Visualizador interno de Markdown renderizado, JSON formatado e imagens (`.png`, `.jpg`, `.svg`, `.webp`)
-  - [ ] Clicar em caminhos de arquivo nas respostas da IA ou nos cards de `tool_call` abre o arquivo diretamente em um painel ao lado (com salto para linha `#L123`)
-- [ ] **Painel Files Changed (estilo Antigravity 2.0)**:
-  - [ ] Lista consolidada de arquivos criados/editados na sessao atual com contagem `+add / -del`
-  - [ ] Alternancia entre diff unificado e diff side-by-side
+- [X] **Layout Multi-Painel (duplo, triplo e quadruplo)**:
+  - [X] Suporte a layouts `1x1`, `2x1` (duplo), `3 colunas` (triplo) e `2x2` (quadruplo) com divisores redimensionaveis
+  - [X] Permitir abrir multiplos chats simultaneos (mesmo workspace ou workspaces diferentes) lado a lado
+  - [X] Permitir misturar paineis de chat com paineis de arquivo, diff ou preview no mesmo grid
+  - [X] Atalhos de teclado para focar, dividir e fechar paineis (`Ctrl+\`, `Ctrl+1..4`)
+- [X] **Abertura e visualizacao de arquivos dentro do app**:
+  - [X] Arvore de arquivos do workspace (file explorer recolhivel) + Quick Open (`Ctrl+P`) com busca fuzzy
+  - [X] Visualizador interno de codigo com syntax highlighting, numeracao de linhas, busca no arquivo (`Ctrl+F`) e copia rapida
+  - [X] Visualizador interno de Markdown renderizado, JSON formatado e imagens (`.png`, `.jpg`, `.svg`, `.webp`)
+  - [X] Clicar em caminhos de arquivo nas respostas da IA ou nos cards de `tool_call` abre o arquivo diretamente em um painel ao lado (com salto para linha `#L123`)
+- [x] **Painel Files Changed (estilo Antigravity 2.0)**:
+  - [x] Lista consolidada de arquivos criados/editados na sessao atual com contagem `+add / -del`
+  - [x] Alternancia entre diff unificado e diff side-by-side
 
 ---
 
