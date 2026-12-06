@@ -12,6 +12,7 @@ import type {
   PaneContent,
   PaneDescriptor,
   PermissionDecision,
+  PromptMention,
   SessionContextStatus,
   SessionFilesChangedEvent,
   SessionState,
@@ -58,7 +59,12 @@ interface MultiPaneGridProps {
     requestId: string,
     decision: PermissionDecision
   ) => void;
-  onSendPromptInPane: (paneId: string, text: string, attachments: string[]) => Promise<void>;
+  onSendPromptInPane: (
+    paneId: string,
+    text: string,
+    attachments: string[],
+    mentions?: PromptMention[]
+  ) => Promise<void>;
   onCancelTurnInPane: (paneId: string) => void;
   onCompactSession: () => void;
   onDismissContextAlert: () => void;
@@ -298,6 +304,7 @@ export function MultiPaneGrid({
             />
             <ComposerBar
               session={paneSession}
+              workspacePath={paneWorkspace?.path ?? paneSession?.workspacePath ?? null}
               disabled={!paneWorkspace || (isActive && startingSession)}
               hasPendingPermission={Boolean(findPendingPermission(paneEntryList))}
               draftInsert={isActive ? composerInsert : null}
@@ -306,8 +313,8 @@ export function MultiPaneGrid({
               compacting={isActive ? compacting : false}
               onCompactNow={onCompactSession}
               onDismissContextAlert={onDismissContextAlert}
-              onSend={(text, attachments) =>
-                onSendPromptInPane(pane.id, text, attachments)
+              onSend={(text, attachments, mentions) =>
+                onSendPromptInPane(pane.id, text, attachments, mentions)
               }
               onCancel={() => onCancelTurnInPane(pane.id)}
             />

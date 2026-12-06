@@ -705,7 +705,7 @@ describe("App UI integration (Warm Charcoal TUI)", () => {
     );
     expect(sidebarToggles.length).toBe(1);
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement | null;
-    expect(textarea?.placeholder).toBe("Digite sua instrucao, / para comandos");
+    expect(textarea?.placeholder).toBe("Digite sua instrucao, / comandos, @ mencoes");
 
     // Topbar has file / diff / preview buttons (and no 1x1 / 2x1 / [+split] buttons)
     const topbarGroup = container.querySelector(

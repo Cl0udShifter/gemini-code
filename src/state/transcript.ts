@@ -3,6 +3,7 @@ import type {
   HistoryItem,
   PermissionDecision,
   PermissionRequest,
+  PromptMention,
   TextDeltaEvent,
   ToolCallState,
   ToolUpdateEvent,
@@ -15,6 +16,7 @@ export type TranscriptEntry =
       id: string;
       text: string;
       attachments: string[];
+      mentions?: PromptMention[];
       timestamp: number;
     }
   | {
@@ -73,7 +75,8 @@ function nextId(prefix: string): string {
 export function appendUserEntry(
   entries: TranscriptEntry[],
   text: string,
-  attachments: string[]
+  attachments: string[],
+  mentions?: PromptMention[]
 ): TranscriptEntry[] {
   return [
     ...entries,
@@ -82,6 +85,7 @@ export function appendUserEntry(
       id: nextId("usr"),
       text,
       attachments,
+      mentions: mentions && mentions.length > 0 ? mentions : undefined,
       timestamp: Date.now(),
     },
   ];

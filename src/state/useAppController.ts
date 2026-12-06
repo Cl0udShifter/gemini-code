@@ -44,6 +44,7 @@ import {
   type NotificationPreferences,
   type PaneContent,
   type PermissionDecision,
+  type PromptMention,
   type SessionContextStatus,
   type SessionFilesChangedEvent,
   type SessionState,
@@ -1214,9 +1215,13 @@ export function useAppController() {
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, attachments: string[] = []) => {
+    async (
+      text: string,
+      attachments: string[] = [],
+      mentions: PromptMention[] = []
+    ) => {
       const trimmed = text.trim();
-      if (!trimmed && attachments.length === 0) return;
+      if (!trimmed && attachments.length === 0 && mentions.length === 0) return;
 
       if (trimmed === "/context" && attachments.length === 0) {
         setContextPopoverOpen(true);
@@ -1251,12 +1256,13 @@ export function useAppController() {
       if (!targetSession) return;
 
       setGlobalError(null);
-      setEntries((prev) => appendUserEntry(prev, trimmed, attachments));
+      setEntries((prev) => appendUserEntry(prev, trimmed, attachments, mentions));
       try {
         await sendPrompt({
           sessionId: targetSession.sessionId,
           text: trimmed,
           attachments: attachments.length > 0 ? attachments : undefined,
+          mentions: mentions.length > 0 ? mentions : undefined,
         });
       } catch (err) {
         const normalized = normalizeUnknownError(err);
@@ -1712,24 +1718,30 @@ export function useAppController() {
   );
 
   const handleSendPromptInPane = useCallback(
-    async (paneId: string, text: string, attachments: string[]) => {
+    async (
+      paneId: string,
+      text: string,
+      attachments: string[],
+      mentions: PromptMention[] = []
+    ) => {
       if (paneId === paneLayoutRef.current.activePaneId) {
-        await handleSendPrompt(text, attachments);
+        await handleSendPrompt(text, attachments, mentions);
         return;
       }
       const targetSess = paneSessionsRef.current[paneId];
       if (!targetSess) return;
       const clean = text.trim();
-      if (!clean && attachments.length === 0) return;
+      if (!clean && attachments.length === 0 && mentions.length === 0) return;
       setPaneEntries((prev) => ({
         ...prev,
-        [paneId]: appendUserEntry(prev[paneId] ?? [], clean, attachments),
+        [paneId]: appendUserEntry(prev[paneId] ?? [], clean, attachments, mentions),
       }));
       try {
         await sendPrompt({
           sessionId: targetSess.sessionId,
           text: clean,
-          attachments,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          mentions: mentions.length > 0 ? mentions : undefined,
         });
       } catch (err) {
         const normalized = normalizeUnknownError(err);

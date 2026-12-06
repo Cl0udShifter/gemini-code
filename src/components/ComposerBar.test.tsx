@@ -1,0 +1,211 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ComposerBar } from "./ComposerBar";
+import type { SessionState } from "../lib/ipc";
+
+declare global {
+  interface Window {
+    IS_REACT_ACT_ENVIRONMENT?: boolean;
+  }
+}
+
+const SAMPLE_SESSION: SessionState = {
+  sessionId: "sess-1",
+  conversationId: "conv-1",
+  workspacePath: "C:\\workspace\\gemini-code",
+  status: "idle",
+  model: "gemini-2.5-pro",
+  effort: "high",
+  mode: "default",
+  usage: {
+    inputTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+    cacheReadTokens: 0,
+    totalTokens: 0,
+  },
+};
+
+function setNativeTextareaValue(el: HTMLTextAreaElement, value: string) {
+  const proto = window.HTMLTextAreaElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+  descriptor?.set?.call(el, value);
+  el.selectionStart = value.length;
+  el.selectionEnd = value.length;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("ComposerBar @ mentions autocomplete", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    window.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("opens @ popover, filters by category tab, selects via Enter, renders chip, and sends PromptMention[]", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(
+        <ComposerBar
+          session={SAMPLE_SESSION}
+          workspacePath={"C:\\workspace\\gemini-code"}
+          disabled={false}
+          hasPendingPermission={false}
+          draftInsert={null}
+          contextStatus={null}
+          showContextAlert={false}
+          compacting={false}
+          onCompactNow={vi.fn()}
+          onDismissContextAlert={vi.fn()}
+          onSend={onSend}
+          onCancel={vi.fn()}
+        />
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe("Digite sua instrucao, / comandos, @ mencoes");
+
+    await act(async () => {
+      setNativeTextareaValue(textarea, "revise @");
+    });
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 90));
+    });
+
+    expect(container.querySelector('[role="tablist"]')).toBeTruthy();
+    const initialOptions = container.querySelectorAll('[role="option"]');
+    expect(initialOptions.length).toBeGreaterThanOrEqual(4);
+
+    // Filter to "rule" tab
+    const ruleTab = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (t) => t.textContent?.trim() === "rule"
+    ) as HTMLButtonElement | undefined;
+    expect(ruleTab).toBeTruthy();
+
+    await act(async () => {
+      ruleTab!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 90));
+    });
+
+    const ruleOptions = container.querySelectorAll('[role="option"]');
+    expect(ruleOptions.length).toBe(1);
+    expect(ruleOptions[0].textContent).toContain("AGENTS.md");
+
+    // Select via Enter
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(textarea.value).toBe("revise @rule:AGENTS.md ");
+    expect(container.textContent).toContain("RULE");
+    expect(container.textContent).toContain("AGENTS.md");
+
+    // Submit prompt
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith("revise @rule:AGENTS.md", [], [
+      {
+        kind: "rule",
+        target: "C:\\workspace\\gemini-code\\AGENTS.md",
+        label: "AGENTS.md",
+      },
+    ]);
+  });
+
+  it("dismisses popover on Escape and removes chip + token on chip x click", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(
+        <ComposerBar
+          session={SAMPLE_SESSION}
+          workspacePath={"C:\\workspace\\gemini-code"}
+          disabled={false}
+          hasPendingPermission={false}
+          draftInsert={null}
+          contextStatus={null}
+          showContextAlert={false}
+          compacting={false}
+          onCompactNow={vi.fn()}
+          onDismissContextAlert={vi.fn()}
+          onSend={onSend}
+          onCancel={vi.fn()}
+        />
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
+    await act(async () => {
+      setNativeTextareaValue(textarea, "ver @App");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 90));
+    });
+
+    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+
+    // Select first candidate (App.tsx)
+    const firstOpt = container.querySelector('[role="option"]') as HTMLButtonElement;
+    expect(firstOpt).toBeTruthy();
+    await act(async () => {
+      firstOpt.click();
+    });
+
+    expect(textarea.value).toBe("ver @src/App.tsx ");
+
+    // Remove chip
+    const removeBtn = container.querySelector(
+      'button[aria-label="Remover mencao App.tsx"]'
+    ) as HTMLButtonElement | null;
+    expect(removeBtn).toBeTruthy();
+    await act(async () => {
+      removeBtn!.click();
+    });
+
+    expect(textarea.value).toBe("ver ");
+    expect(
+      container.querySelector('button[aria-label="Remover mencao App.tsx"]')
+    ).toBeNull();
+
+    // Open again and dismiss via Escape
+    await act(async () => {
+      setNativeTextareaValue(textarea, "ver @mcp");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 90));
+    });
+    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      );
+    });
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+  });
+});

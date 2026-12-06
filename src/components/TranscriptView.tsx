@@ -13,6 +13,7 @@ import { describeError } from "../lib/errors";
 import { copyToClipboard, isTauriRuntime, pickFolderDialog } from "../lib/desktop";
 import { DiffViewer } from "./DiffViewer";
 import { MarkdownContent } from "./MarkdownContent";
+import { MENTION_KIND_META } from "../lib/mentions";
 
 interface TranscriptViewProps {
   workspace: Workspace | null;
@@ -690,8 +691,60 @@ export function TranscriptView({
                         <div className="text-[14px] whitespace-pre-wrap break-words">
                           {entry.text}
                         </div>
-                        {entry.attachments.length > 0 ? (
+                        {entry.attachments.length > 0 ||
+                        (entry.mentions && entry.mentions.length > 0) ? (
                           <div className="flex flex-wrap gap-1.5">
+                            {entry.mentions?.map((mention) => {
+                              const meta = MENTION_KIND_META[mention.kind];
+                              const label = mention.label || mention.target;
+                              const clickableFile =
+                                mention.kind === "file" && Boolean(onOpenFile);
+                              if (clickableFile) {
+                                return (
+                                  <button
+                                    key={`${mention.kind}:${mention.target}`}
+                                    type="button"
+                                    onClick={() => onOpenFile?.(mention.target)}
+                                    title={mention.target}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px] cursor-pointer hover:bg-[#2E2A28]"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      border: "1px solid var(--border-default)",
+                                      color: "var(--fg-secondary)",
+                                      fontFamily: "var(--font-tui)",
+                                    }}
+                                  >
+                                    <span
+                                      className="text-[10px] font-semibold tracking-[0.04em]"
+                                      style={{ color: meta.color }}
+                                    >
+                                      {meta.badge}
+                                    </span>
+                                    <span className="truncate max-w-[220px]">{label}</span>
+                                  </button>
+                                );
+                              }
+                              return (
+                                <span
+                                  key={`${mention.kind}:${mention.target}`}
+                                  title={mention.target}
+                                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px]"
+                                  style={{
+                                    backgroundColor: "var(--bg-elevated)",
+                                    border: "1px solid var(--border-default)",
+                                    color: "var(--fg-muted)",
+                                  }}
+                                >
+                                  <span
+                                    className="text-[10px] font-semibold tracking-[0.04em]"
+                                    style={{ color: meta.color }}
+                                  >
+                                    {meta.badge}
+                                  </span>
+                                  <span className="truncate max-w-[220px]">{label}</span>
+                                </span>
+                              );
+                            })}
                             {entry.attachments.map((file) => (
                               <span
                                 key={file}

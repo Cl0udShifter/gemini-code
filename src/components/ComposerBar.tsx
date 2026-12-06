@@ -1,14 +1,26 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   formatNumber,
+  searchMentions,
+  type MentionCandidate,
+  type MentionKind,
+  type PromptMention,
   type SessionContextStatus,
   type SessionState,
 } from "../lib/ipc";
+import {
+  applyMentionInsertion,
+  findActiveMentionTrigger,
+  MENTION_FILTER_TABS,
+  MENTION_KIND_META,
+  removeMentionToken,
+} from "../lib/mentions";
 import type { ComposerDraftInsert } from "../state/useAppController";
 import { isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
 
 interface ComposerBarProps {
   session: SessionState | null;
+  workspacePath?: string | null;
   disabled: boolean;
   hasPendingPermission: boolean;
   draftInsert: ComposerDraftInsert | null;
@@ -17,8 +29,17 @@ interface ComposerBarProps {
   compacting: boolean;
   onCompactNow: () => void;
   onDismissContextAlert: () => void;
-  onSend: (text: string, attachments: string[]) => Promise<void>;
+  onSend: (
+    text: string,
+    attachments: string[],
+    mentions: PromptMention[]
+  ) => Promise<void>;
   onCancel: () => void;
+}
+
+interface SelectedMentionItem {
+  mention: PromptMention;
+  insertText: string;
 }
 
 const SLASH_COMMANDS = [
@@ -32,6 +53,7 @@ const SLASH_COMMANDS = [
 
 export function ComposerBar({
   session,
+  workspacePath = null,
   disabled,
   hasPendingPermission,
   draftInsert,
@@ -44,17 +66,32 @@ export function ComposerBar({
   onCancel,
 }: ComposerBarProps) {
   const [text, setText] = useState("");
+  const [caretPos, setCaretPos] = useState(0);
   const [attachments, setAttachments] = useState<string[]>([]);
+  const [selectedMentions, setSelectedMentions] = useState<SelectedMentionItem[]>([]);
   const [sending, setSending] = useState(false);
+
+  const [mentionKindFilter, setMentionKindFilter] = useState<"all" | MentionKind>("all");
+  const [mentionCandidates, setMentionCandidates] = useState<MentionCandidate[]>([]);
+  const [loadingMentions, setLoadingMentions] = useState(false);
+  const [highlightedMentionIdx, setHighlightedMentionIdx] = useState(0);
+  const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastInsertIdRef = useRef<number | null>(null);
+  const mentionReqSeqRef = useRef(0);
+
+  const effectiveWorkspace = workspacePath ?? session?.workspacePath ?? null;
 
   useEffect(() => {
     if (!draftInsert || draftInsert.id === lastInsertIdRef.current) return;
     lastInsertIdRef.current = draftInsert.id;
-    setText((prev) =>
-      prev.trim().length === 0 ? draftInsert.text : `${draftInsert.text}${prev}`
-    );
+    setText((prev) => {
+      const next =
+        prev.trim().length === 0 ? draftInsert.text : `${draftInsert.text}${prev}`;
+      setCaretPos(next.length);
+      return next;
+    });
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [draftInsert]);
 
@@ -64,16 +101,131 @@ export function ComposerBar({
     ? SLASH_COMMANDS.filter((item) => item.cmd.startsWith(text.toLowerCase()))
     : [];
 
+  const activeTrigger = useMemo(() => {
+    if (!effectiveWorkspace || disabled || showSlashMenu) return null;
+    return findActiveMentionTrigger(text, caretPos);
+  }, [caretPos, disabled, effectiveWorkspace, showSlashMenu, text]);
+
+  const mentionMenuOpen = Boolean(
+    activeTrigger && dismissedTriggerStart !== activeTrigger.start
+  );
+
+  useEffect(() => {
+    if (!activeTrigger) {
+      setDismissedTriggerStart(null);
+      setMentionCandidates([]);
+      setLoadingMentions(false);
+      setHighlightedMentionIdx(0);
+      return;
+    }
+    if (dismissedTriggerStart !== null && dismissedTriggerStart !== activeTrigger.start) {
+      setDismissedTriggerStart(null);
+    }
+  }, [activeTrigger, dismissedTriggerStart]);
+
+  useEffect(() => {
+    if (!mentionMenuOpen || !activeTrigger || !effectiveWorkspace) return;
+    const reqSeq = ++mentionReqSeqRef.current;
+    setLoadingMentions(true);
+
+    const timer = setTimeout(() => {
+      void searchMentions({
+        workspacePath: effectiveWorkspace,
+        query: activeTrigger.query,
+        kinds: mentionKindFilter === "all" ? undefined : [mentionKindFilter],
+        limit: 20,
+      })
+        .then((results) => {
+          if (mentionReqSeqRef.current !== reqSeq) return;
+          setMentionCandidates(results);
+          setHighlightedMentionIdx(0);
+          setLoadingMentions(false);
+        })
+        .catch(() => {
+          if (mentionReqSeqRef.current !== reqSeq) return;
+          setMentionCandidates([]);
+          setLoadingMentions(false);
+        });
+    }, 50);
+
+    return () => clearTimeout(timer);
+  }, [activeTrigger, effectiveWorkspace, mentionKindFilter, mentionMenuOpen]);
+
+  const selectMentionCandidate = (candidate: MentionCandidate) => {
+    if (!activeTrigger) return;
+    const { nextText, nextCaret } = applyMentionInsertion(
+      text,
+      activeTrigger,
+      candidate.insertText
+    );
+    setText(nextText);
+    setCaretPos(nextCaret);
+    setMentionKindFilter("all");
+    setMentionCandidates([]);
+    setDismissedTriggerStart(null);
+
+    setSelectedMentions((prev) => {
+      const exists = prev.some(
+        (item) =>
+          item.mention.kind === candidate.kind && item.mention.target === candidate.id
+      );
+      if (exists) return prev;
+      return [
+        ...prev,
+        {
+          mention: {
+            kind: candidate.kind,
+            target: candidate.id,
+            label: candidate.label,
+          },
+          insertText: candidate.insertText,
+        },
+      ];
+    });
+
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const handleRemoveMention = (targetItem: SelectedMentionItem) => {
+    setSelectedMentions((prev) =>
+      prev.filter(
+        (item) =>
+          !(
+            item.mention.kind === targetItem.mention.kind &&
+            item.mention.target === targetItem.mention.target
+          )
+      )
+    );
+    setText((prev) => removeMentionToken(prev, targetItem.insertText));
+  };
+
   const submit = async () => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || disabled || sending) return;
+    if (
+      (!trimmed && attachments.length === 0 && selectedMentions.length === 0) ||
+      disabled ||
+      sending
+    ) {
+      return;
+    }
     setSending(true);
     const toSend = trimmed;
     const filesToSend = [...attachments];
+    const mentionsToSend = selectedMentions.map((item) => item.mention);
     setText("");
+    setCaretPos(0);
     setAttachments([]);
+    setSelectedMentions([]);
+    setMentionCandidates([]);
+    setDismissedTriggerStart(null);
     try {
-      await onSend(toSend, filesToSend);
+      await onSend(toSend, filesToSend, mentionsToSend);
     } finally {
       setSending(false);
       textareaRef.current?.focus();
@@ -81,6 +233,40 @@ export function ComposerBar({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionMenuOpen && activeTrigger) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (mentionCandidates.length > 0) {
+          setHighlightedMentionIdx((idx) => (idx + 1) % mentionCandidates.length);
+        }
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (mentionCandidates.length > 0) {
+          setHighlightedMentionIdx(
+            (idx) => (idx - 1 + mentionCandidates.length) % mentionCandidates.length
+          );
+        }
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        if (mentionCandidates.length > 0) {
+          e.preventDefault();
+          const chosen =
+            mentionCandidates[highlightedMentionIdx % mentionCandidates.length];
+          if (chosen) selectMentionCandidate(chosen);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedTriggerStart(activeTrigger.start);
+        return;
+      }
+    }
+
     if (e.key === "Enter") {
       if (e.ctrlKey || e.metaKey || !e.shiftKey) {
         e.preventDefault();
@@ -102,7 +288,7 @@ export function ComposerBar({
       ? "Responda a permissao acima (Y/N) ou escreva uma mensagem..."
       : isRunning
         ? "Enviar steering message para o turno ativo..."
-        : "Digite sua instrucao, / para comandos";
+        : "Digite sua instrucao, / comandos, @ mencoes";
 
   return (
     <div
@@ -192,7 +378,9 @@ export function ComposerBar({
                 key={item.cmd}
                 type="button"
                 onClick={() => {
-                  setText(`${item.cmd} `);
+                  const next = `${item.cmd} `;
+                  setText(next);
+                  setCaretPos(next.length);
                   textareaRef.current?.focus();
                 }}
                 className="w-full text-left px-2.5 py-1.5 rounded-[3px] flex items-center justify-between gap-4 text-[12.5px] cursor-pointer hover:bg-[#2E2A28]"
@@ -213,9 +401,178 @@ export function ComposerBar({
           </div>
         ) : null}
 
-        {/* Attached Files */}
-        {attachments.length > 0 ? (
+        {/* @ Mentions Autocomplete Popover */}
+        {mentionMenuOpen && activeTrigger ? (
+          <div
+            className="tui-reveal absolute bottom-full left-0 right-0 mb-2 rounded-[4px] overflow-hidden z-30"
+            style={{
+              backgroundColor: "var(--bg-composer-bar)",
+              border: "1px solid var(--border-strong)",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.52)",
+            }}
+          >
+            {/* Category filter tabs */}
+            <div
+              className="px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderBottom: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div
+                className="flex items-center gap-0.5 flex-wrap"
+                role="tablist"
+                aria-label="Filtrar tipo de mencao"
+              >
+                {MENTION_FILTER_TABS.map((tab) => {
+                  const active = mentionKindFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setMentionKindFilter(tab.id);
+                        setHighlightedMentionIdx(0);
+                      }}
+                      className="px-2 py-0.5 rounded-[2px] text-[11px] leading-none cursor-pointer"
+                      style={{
+                        backgroundColor: active ? "var(--bg-active)" : "transparent",
+                        color: active ? "var(--accent-amber)" : "var(--fg-muted)",
+                        border: "none",
+                        fontFamily: "var(--font-tui)",
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                className="text-[11px] shrink-0 hidden sm:inline"
+                style={{ color: "var(--fg-subtle)" }}
+              >
+                Enter/Tab selecionar · Esc fechar
+              </span>
+            </div>
+
+            {/* Candidates list */}
+            <div
+              className="tui-scroll max-h-[240px] overflow-y-auto p-1"
+              role="listbox"
+              aria-label="Sugestoes de mencao"
+            >
+              {loadingMentions && mentionCandidates.length === 0 ? (
+                <div
+                  className="px-2.5 py-2 text-[12px]"
+                  style={{ color: "var(--fg-muted)" }}
+                >
+                  Buscando mencoes...
+                </div>
+              ) : mentionCandidates.length === 0 ? (
+                <div
+                  className="px-2.5 py-2 text-[12px]"
+                  style={{ color: "var(--fg-muted)" }}
+                >
+                  Nenhuma mencao encontrada para &quot;@{activeTrigger.query}&quot;.
+                </div>
+              ) : (
+                mentionCandidates.map((candidate, idx) => {
+                  const meta = MENTION_KIND_META[candidate.kind];
+                  const isHighlighted = idx === highlightedMentionIdx;
+                  return (
+                    <button
+                      key={`${candidate.kind}:${candidate.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setHighlightedMentionIdx(idx)}
+                      onClick={() => selectMentionCandidate(candidate)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-[3px] flex items-center justify-between gap-3 text-[12.5px] cursor-pointer"
+                      style={{
+                        backgroundColor: isHighlighted
+                          ? "var(--bg-hover)"
+                          : "transparent",
+                        borderTop: "none",
+                        borderRight: "none",
+                        borderBottom: "none",
+                        borderLeft: isHighlighted
+                          ? "2px solid var(--accent-amber)"
+                          : "2px solid transparent",
+                        fontFamily: "var(--font-tui)",
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-[38px] text-[10.5px] font-semibold tracking-[0.04em] shrink-0"
+                          style={{ color: meta.color }}
+                        >
+                          {meta.badge}
+                        </span>
+                        <span
+                          className="truncate font-medium"
+                          style={{ color: "var(--fg-primary)" }}
+                        >
+                          {candidate.label}
+                        </span>
+                      </div>
+                      {candidate.detail ? (
+                        <span
+                          className="truncate text-[11.5px] max-w-[45%]"
+                          style={{ color: "var(--fg-muted)" }}
+                          title={candidate.detail}
+                        >
+                          {candidate.detail}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Selected Mentions & Attached Files */}
+        {selectedMentions.length > 0 || attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 mb-2">
+            {selectedMentions.map((item) => {
+              const meta = MENTION_KIND_META[item.mention.kind];
+              const chipLabel = item.mention.label || item.mention.target;
+              return (
+                <span
+                  key={`${item.mention.kind}:${item.mention.target}`}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px]"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    border: "1px solid var(--border-default)",
+                    color: "var(--fg-secondary)",
+                  }}
+                >
+                  <span
+                    className="text-[10px] font-semibold tracking-[0.04em]"
+                    style={{ color: meta.color }}
+                  >
+                    {meta.badge}
+                  </span>
+                  <span className="truncate max-w-[220px]" title={item.mention.target}>
+                    {chipLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveMention(item)}
+                    className="bg-transparent border-0 p-0 cursor-pointer text-[11px] hover:text-[#EB6F6F]"
+                    style={{ color: "var(--fg-muted)" }}
+                    aria-label={`Remover mencao ${chipLabel}`}
+                  >
+                    x
+                  </button>
+                </span>
+              );
+            })}
             {attachments.map((file) => (
               <span
                 key={file}
@@ -266,7 +623,22 @@ export function ComposerBar({
             rows={1}
             value={text}
             disabled={disabled}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCaretPos(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onSelect={(e) => {
+              const target = e.currentTarget;
+              setCaretPos(target.selectionStart ?? target.value.length);
+            }}
+            onKeyUp={(e) => {
+              const target = e.currentTarget;
+              setCaretPos(target.selectionStart ?? target.value.length);
+            }}
+            onClick={(e) => {
+              const target = e.currentTarget;
+              setCaretPos(target.selectionStart ?? target.value.length);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label="Prompt para o agy"
@@ -305,7 +677,13 @@ export function ComposerBar({
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={disabled || sending || (!text.trim() && attachments.length === 0)}
+              disabled={
+                disabled ||
+                sending ||
+                (!text.trim() &&
+                  attachments.length === 0 &&
+                  selectedMentions.length === 0)
+              }
               className="tui-btn tui-btn-primary !h-[26px] !px-2.5 !text-[12px]"
             >
               <span>{isRunning ? "Steer" : "Send"}</span>
