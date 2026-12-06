@@ -83,11 +83,25 @@ pub fn build_prompt_request(
     acp_session_id: &str,
     text: &str,
     attachments: &[String],
+    context_blocks: &[String],
+    extra_resource_links: &[(String, String)],
 ) -> Value {
-    let mut blocks = vec![json!({
-        "type": "text",
-        "text": text
-    })];
+    let mut blocks = Vec::new();
+    for ctx in context_blocks {
+        let trimmed = ctx.trim();
+        if !trimmed.is_empty() {
+            blocks.push(json!({
+                "type": "text",
+                "text": trimmed
+            }));
+        }
+    }
+    if !text.trim().is_empty() || blocks.is_empty() {
+        blocks.push(json!({
+            "type": "text",
+            "text": text
+        }));
+    }
     for path in attachments {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
@@ -97,6 +111,13 @@ pub fn build_prompt_request(
                 "name": trimmed
             }));
         }
+    }
+    for (uri, name) in extra_resource_links {
+        blocks.push(json!({
+            "type": "resource_link",
+            "uri": uri,
+            "name": name
+        }));
     }
     json!({
         "jsonrpc": "2.0",

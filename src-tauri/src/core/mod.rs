@@ -744,6 +744,45 @@ pub struct WorkspaceFileContent {
     pub requested_line: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum MentionKind {
+    File,
+    Folder,
+    Session,
+    Mcp,
+    Rule,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionCandidate {
+    pub kind: MentionKind,
+    pub id: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub insert_text: String,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRuleInfo {
+    pub id: String,
+    pub name: String,
+    pub scope: String,
+    pub path: String,
+    pub relative_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptMention {
+    pub kind: MentionKind,
+    pub target: String,
+    pub label: Option<String>,
+}
+
 impl Default for MultiPaneLayout {
     fn default() -> Self {
         Self {

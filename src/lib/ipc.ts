@@ -19,6 +19,7 @@ import {
   previewListPlugins,
   previewListSessions,
   previewListWorkspaceDir,
+  previewListWorkspaceRules,
   previewListWorkspaces,
   previewPinSession,
   previewReadCliSettings,
@@ -28,6 +29,7 @@ import {
   previewRenameSession,
   previewRespondPermission,
   previewSavePaneLayout,
+  previewSearchMentions,
   previewSearchWorkspaceFiles,
   previewSendPrompt,
   previewSendTestNotification,
@@ -370,6 +372,31 @@ export interface WorkspaceFileContent {
   requestedLine: number | null;
 }
 
+export type MentionKind = "file" | "folder" | "session" | "mcp" | "rule";
+
+export interface MentionCandidate {
+  kind: MentionKind;
+  id: string;
+  label: string;
+  detail: string | null;
+  insertText: string;
+  score: number;
+}
+
+export interface WorkspaceRuleInfo {
+  id: string;
+  name: string;
+  scope: "workspace" | "global" | string;
+  path: string;
+  relativePath: string | null;
+}
+
+export interface PromptMention {
+  kind: MentionKind;
+  target: string;
+  label?: string | null;
+}
+
 export interface TextDeltaEvent {
   sessionId: string;
   turnId: string;
@@ -524,12 +551,14 @@ export async function sendPrompt(input: {
   sessionId: string;
   text: string;
   attachments?: string[];
+  mentions?: PromptMention[];
 }): Promise<void> {
   if (!isTauriRuntime()) return previewSendPrompt(input);
   return invoke<void>("send_prompt", {
     sessionId: input.sessionId,
     text: input.text,
     attachments: input.attachments ?? null,
+    mentions: input.mentions ?? null,
   });
 }
 
@@ -912,6 +941,28 @@ export async function readWorkspaceFile(
   return invoke<WorkspaceFileContent>("read_workspace_file", {
     workspacePath,
     filePath,
+  });
+}
+
+export async function listWorkspaceRules(
+  workspacePath: string
+): Promise<WorkspaceRuleInfo[]> {
+  if (!isTauriRuntime()) return previewListWorkspaceRules(workspacePath);
+  return invoke<WorkspaceRuleInfo[]>("list_workspace_rules", { workspacePath });
+}
+
+export async function searchMentions(input: {
+  workspacePath: string;
+  query: string;
+  kinds?: MentionKind[];
+  limit?: number;
+}): Promise<MentionCandidate[]> {
+  if (!isTauriRuntime()) return previewSearchMentions(input);
+  return invoke<MentionCandidate[]>("search_mentions", {
+    workspacePath: input.workspacePath,
+    query: input.query,
+    kinds: input.kinds ?? null,
+    limit: input.limit ?? null,
   });
 }
 

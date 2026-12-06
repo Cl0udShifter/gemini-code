@@ -9,12 +9,14 @@ use crate::agy::session_manager::{
 };
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, CliSettingsDocument,
-    EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, ModelOption, ModelUsageOverview,
-    MultiPaneLayout, NotificationPreferences, PermissionDecision, PluginInfo,
-    SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, TokenUsage,
-    Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
+    EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, MentionCandidate, MentionKind,
+    ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences, PermissionDecision,
+    PluginInfo, PromptMention, SessionContextStatus, SessionFilesChangedEvent, SessionState,
+    SessionSummary, TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent,
+    WorkspaceFileMatch, WorkspaceRuleInfo,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::mentions;
 use crate::notifications;
 use crate::storage::AppStore;
 use crate::workspace_files;
@@ -22,7 +24,15 @@ use crate::workspace_files;
 const HEALTH_CACHE_KEY: &str = "agy_health_cache";
 const MODELS_CACHE_KEY: &str = "agy_models_cache";
 const USAGE_CACHE_KEY: &str = "agy_usage_cache";
+const MCP_CACHE_KEY: &str = "agy_mcp_cache";
 const USAGE_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const MCP_CACHE_TTL_MS: i64 = 60 * 1000;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedMcpList {
+    fetched_at: i64,
+    servers: Vec<McpServerInfo>,
+}
 
 #[tauri::command]
 pub async fn check_agy_health(
@@ -189,9 +199,15 @@ pub async fn send_prompt(
     session_id: String,
     text: String,
     attachments: Option<Vec<String>>,
+    mentions: Option<Vec<PromptMention>>,
 ) -> Result<(), AppError> {
     manager
-        .send_prompt(&session_id, text, attachments.unwrap_or_default())
+        .send_prompt(
+            &session_id,
+            text,
+            attachments.unwrap_or_default(),
+            mentions.unwrap_or_default(),
+        )
         .await
 }
 
@@ -292,7 +308,9 @@ pub async fn list_mcp_servers(
     store: State<'_, Arc<AppStore>>,
 ) -> Result<Vec<McpServerInfo>, AppError> {
     let override_path = store.get_agy_binary_override()?;
-    agy::list_mcp_servers(override_path.as_deref()).await
+    let servers = agy::list_mcp_servers(override_path.as_deref()).await?;
+    cache_mcp_servers(&store, &servers);
+    Ok(servers)
 }
 
 #[tauri::command]
@@ -302,7 +320,44 @@ pub async fn toggle_mcp_server(
     enabled: bool,
 ) -> Result<Vec<McpServerInfo>, AppError> {
     let override_path = store.get_agy_binary_override()?;
-    agy::toggle_mcp_server(override_path.as_deref(), &name, enabled).await
+    let servers = agy::toggle_mcp_server(override_path.as_deref(), &name, enabled).await?;
+    cache_mcp_servers(&store, &servers);
+    Ok(servers)
+}
+
+fn cache_mcp_servers(store: &AppStore, servers: &[McpServerInfo]) {
+    let payload = CachedMcpList {
+        fetched_at: now_unix_ms(),
+        servers: servers.to_vec(),
+    };
+    if let Ok(json) = serde_json::to_string(&payload) {
+        let _ = store.set_preference(MCP_CACHE_KEY, &json);
+    }
+}
+
+async fn get_cached_or_fetch_mcp_servers(store: &AppStore) -> Vec<McpServerInfo> {
+    let now = now_unix_ms();
+    if let Ok(Some(raw)) = store.get_preference(MCP_CACHE_KEY) {
+        if let Ok(cached) = serde_json::from_str::<CachedMcpList>(&raw) {
+            if now.saturating_sub(cached.fetched_at) < MCP_CACHE_TTL_MS {
+                return cached.servers;
+            }
+        }
+    }
+    let override_path = store.get_agy_binary_override().ok().flatten();
+    match agy::list_mcp_servers(override_path.as_deref()).await {
+        Ok(servers) => {
+            cache_mcp_servers(store, &servers);
+            servers
+        }
+        Err(_) => store
+            .get_preference(MCP_CACHE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<CachedMcpList>(&raw).ok())
+            .map(|c| c.servers)
+            .unwrap_or_default(),
+    }
 }
 
 #[tauri::command]
@@ -517,6 +572,69 @@ pub async fn read_workspace_file(
         AppError::with_details(
             ErrorCode::InvalidInput,
             "Workspace file read task failed",
+            err.to_string(),
+        )
+    })?
+}
+
+#[tauri::command]
+pub async fn list_workspace_rules(
+    workspace_path: String,
+) -> Result<Vec<WorkspaceRuleInfo>, AppError> {
+    tokio::task::spawn_blocking(move || mentions::list_workspace_rules(&workspace_path))
+        .await
+        .map_err(|err| {
+            AppError::with_details(
+                ErrorCode::InvalidInput,
+                "Workspace rules listing task failed",
+                err.to_string(),
+            )
+        })?
+}
+
+#[tauri::command]
+pub async fn search_mentions(
+    store: State<'_, Arc<AppStore>>,
+    workspace_path: String,
+    query: String,
+    kinds: Option<Vec<MentionKind>>,
+    limit: Option<usize>,
+) -> Result<Vec<MentionCandidate>, AppError> {
+    let need_sessions = kinds
+        .as_deref()
+        .map(|k| k.is_empty() || k.contains(&MentionKind::Session))
+        .unwrap_or(true);
+    let need_mcp = kinds
+        .as_deref()
+        .map(|k| k.is_empty() || k.contains(&MentionKind::Mcp))
+        .unwrap_or(true);
+
+    let sessions = if need_sessions {
+        store.list_session_metadata(None).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mcp_servers = if need_mcp {
+        get_cached_or_fetch_mcp_servers(&store).await
+    } else {
+        Vec::new()
+    };
+
+    tokio::task::spawn_blocking(move || {
+        mentions::search_mentions(
+            &workspace_path,
+            &query,
+            kinds.as_deref(),
+            limit,
+            &sessions,
+            &mcp_servers,
+        )
+    })
+    .await
+    .map_err(|err| {
+        AppError::with_details(
+            ErrorCode::InvalidInput,
+            "Mention search task failed",
             err.to_string(),
         )
     })?

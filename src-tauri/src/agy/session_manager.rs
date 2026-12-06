@@ -49,11 +49,13 @@ type AcpChild = HiddenChildHandle;
 type AcpChild = Child;
 use crate::core::{
     derive_session_title, now_unix_ms, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
-    PermissionDecision, SessionContextStatus, SessionErrorEvent, SessionFilesChangedEvent,
-    SessionHistoryEvent, SessionState, SessionStatus, SessionTitleUpdatedEvent, StderrLineEvent,
-    TurnCompleteEvent, TurnCompleteStatus, UsageUpdateEvent,
+    PermissionDecision, PromptMention, SessionContextStatus, SessionErrorEvent,
+    SessionFilesChangedEvent, SessionHistoryEvent, SessionState, SessionStatus,
+    SessionTitleUpdatedEvent, StderrLineEvent, TurnCompleteEvent, TurnCompleteStatus,
+    UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::mentions;
 use crate::storage::AppStore;
 
 pub trait EventSink: Send + Sync {
@@ -561,8 +563,9 @@ impl SessionManager {
         session_id: &str,
         text: String,
         attachments: Vec<String>,
+        mentions: Vec<PromptMention>,
     ) -> Result<(), AppError> {
-        if text.trim().is_empty() && attachments.is_empty() {
+        if text.trim().is_empty() && attachments.is_empty() && mentions.is_empty() {
             return Err(AppError::new(
                 ErrorCode::InvalidInput,
                 "Prompt text cannot be empty",
@@ -572,6 +575,7 @@ impl SessionManager {
         let session = self.get_session(session_id).await?;
         session.history.lock().await.push_user_message(text.clone());
 
+        let ws_path = session.state.read().await.workspace_path.clone();
         let title_candidate = derive_session_title(&text).or_else(|| {
             attachments.first().and_then(|p| {
                 Path::new(p)
@@ -581,7 +585,6 @@ impl SessionManager {
             })
         });
         if let Some(candidate) = title_candidate {
-            let ws_path = session.state.read().await.workspace_path.clone();
             let ws_id = self.store.find_workspace_id_by_path(&ws_path).ok().flatten();
             self.maybe_assign_auto_title(
                 &session.session_id,
@@ -590,6 +593,8 @@ impl SessionManager {
                 &candidate,
             );
         }
+
+        let resolved_mentions = mentions::resolve_prompt_mentions(&ws_path, &mentions);
 
         let turn_id = Uuid::new_v4().to_string();
         *session.active_turn_id.write().await = Some(turn_id.clone());
@@ -601,7 +606,14 @@ impl SessionManager {
         }
 
         let rpc_id = session.worker.alloc_id();
-        let req = build_prompt_request(rpc_id, &session.acp_session_id, &text, &attachments);
+        let req = build_prompt_request(
+            rpc_id,
+            &session.acp_session_id,
+            &text,
+            &attachments,
+            &resolved_mentions.context_blocks,
+            &resolved_mentions.resource_links,
+        );
         let sink = Arc::clone(&self.sink);
         let store = Arc::clone(&self.store);
         let session_clone = Arc::clone(&session);
@@ -844,7 +856,7 @@ impl SessionManager {
             Some(extra) => format!("/compact {extra}"),
             None => "/compact".to_string(),
         };
-        self.send_prompt(session_id, prompt, vec![]).await?;
+        self.send_prompt(session_id, prompt, vec![], vec![]).await?;
         {
             let mut m = session.context.write().await;
             m.compaction_count = m.compaction_count.saturating_add(1);
@@ -1158,13 +1170,13 @@ mod tests {
         assert_eq!(err.to_payload().code, ErrorCode::WorkspaceNotFound);
 
         let err = mgr
-            .send_prompt("missing-session", "hello".to_string(), vec![])
+            .send_prompt("missing-session", "hello".to_string(), vec![], vec![])
             .await
             .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
 
         let err = mgr
-            .send_prompt("missing-session", "   ".to_string(), vec![])
+            .send_prompt("missing-session", "   ".to_string(), vec![], vec![])
             .await
             .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::InvalidInput);

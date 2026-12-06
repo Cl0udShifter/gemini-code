@@ -317,6 +317,31 @@ export interface WorkspaceFileContent {
   dataBase64: string | null; // populated for <=10 MB images (compatible with CSP data: URLs)
   requestedLine: number | null; // parsed from optional `#L123` or `:123` suffix in filePath
 }
+
+export type MentionKind = "file" | "folder" | "session" | "mcp" | "rule";
+
+export interface MentionCandidate {
+  kind: MentionKind;
+  id: string;
+  label: string;
+  detail: string | null;
+  insertText: string; // token to insert into composer (e.g. "@src/App.tsx", "@mcp:context7", "@rule:AGENTS.md")
+  score: number;
+}
+
+export interface WorkspaceRuleInfo {
+  id: string;
+  name: string;
+  scope: "workspace" | "global";
+  path: string;
+  relativePath: string | null;
+}
+
+export interface PromptMention {
+  kind: MentionKind;
+  target: string; // workspace-relative/absolute path for file/folder/rule, conversationId for session, server name for mcp
+  label?: string | null;
+}
 ```
 
 ## 4. Error Contract
@@ -371,7 +396,7 @@ export interface ErrorPayload {
 | `list_sessions` | `{ workspaceId?: string }` | `SessionSummary[]` | Merge `agy conversations list` with SQLite metadata |
 | `start_session` | `{ workspacePath: string, conversationId?: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Spawn hidden `agy acp` and initialize or resume thread |
 | `close_session` | `{ sessionId: string }` | `void` | Gracefully shut down `agy acp` subprocess |
-| `send_prompt` | `{ sessionId: string, text: string, attachments?: string[] }` | `void` | Send user prompt or mid-turn steering message |
+| `send_prompt` | `{ sessionId: string, text: string, attachments?: string[], mentions?: PromptMention[] }` | `void` | Send user prompt or mid-turn steering message with optional attachments and structured `@` mentions (`file`/`folder` as ACP `resource_link`, `rule` content up to 32 KB, `mcp`/`session` context blocks) |
 | `cancel_turn` | `{ sessionId: string }` | `void` | Cancel in-flight generation and pending tool calls |
 | `respond_permission` | `{ sessionId: string, requestId: string, decision: PermissionDecision }` | `void` | Send explicit user Allow/Deny decision to `agy acp` |
 | `update_session_options` | `{ sessionId: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Update active model, effort, or execution mode |
@@ -405,6 +430,8 @@ export interface ErrorPayload {
 | `list_workspace_dir` | `{ workspacePath: string, relativePath?: string \| null }` | `WorkspaceDirEntry[]` | Lazily list a directory inside `workspacePath` (directories first, alphabetical; blocks `../` path traversal with `INVALID_INPUT`) |
 | `search_workspace_files` | `{ workspacePath: string, query: string, limit?: number }` | `WorkspaceFileMatch[]` | Fuzzy-search workspace files for Quick Open (`Ctrl+P`), skipping heavy directories (`.git`, `node_modules`, `target`, `dist`, `build`, `.venv`) |
 | `read_workspace_file` | `{ workspacePath: string, filePath: string }` | `WorkspaceFileContent` | Read a file inside `workspacePath` (accepts relative/absolute paths and `#L123` / `:123` line anchors) with 2 MB text / 10 MB image guards, base64 image encoding, binary detection, and language/kind classification |
+| `list_workspace_rules` | `{ workspacePath: string }` | `WorkspaceRuleInfo[]` | Discover local workspace (`AGENTS.md`, `GEMINI.md`, `.gemini/rules/*.md`, `.agent/rules/*.md`) and global (`~/.gemini/`) Markdown rule files |
+| `search_mentions` | `{ workspacePath: string, query: string, kinds?: MentionKind[], limit?: number }` | `MentionCandidate[]` | Unified fuzzy autocomplete across `@file`, `@folder`, `@session`, `@mcp` (with 60s SQLite cache), and `@rule`, supporting prefix shorthand (`mcp:`, `rule:`, `session:`, `folder:`, `file:`) |
 | `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
 
 ## 6. Tauri Events (Core -> UI)

@@ -6,12 +6,15 @@ import type {
   ExecutionMode,
   HistoryItem,
   McpServerInfo,
+  MentionCandidate,
+  MentionKind,
   ModelOption,
   MultiPaneLayout,
   NotificationPreferences,
   PermissionDecision,
   PermissionRequest,
   PluginInfo,
+  PromptMention,
   SessionContextStatus,
   SessionErrorEvent,
   SessionFilesChangedEvent,
@@ -28,6 +31,7 @@ import type {
   WorkspaceDirEntry,
   WorkspaceFileContent,
   WorkspaceFileMatch,
+  WorkspaceRuleInfo,
 } from "./ipc";
 
 // Strictly isolated browser preview harness: only executes when `window.__TAURI_INTERNALS__`
@@ -480,6 +484,8 @@ export async function previewCloseSession(): Promise<void> {
 export async function previewSendPrompt(input: {
   sessionId: string;
   text: string;
+  attachments?: string[];
+  mentions?: PromptMention[];
 }): Promise<void> {
   const current = previewSessionsById.get(input.sessionId) ?? activeSession;
   if (!current || current.sessionId !== input.sessionId) {
@@ -1016,4 +1022,80 @@ export async function previewGetSessionChangedFiles(
     totalAdditions: 8,
     totalDeletions: 3,
   };
+}
+
+export async function previewListWorkspaceRules(
+  workspacePath: string
+): Promise<WorkspaceRuleInfo[]> {
+  return [
+    {
+      id: `${workspacePath}\\AGENTS.md`,
+      name: "AGENTS.md",
+      scope: "workspace",
+      path: `${workspacePath}\\AGENTS.md`,
+      relativePath: "AGENTS.md",
+    },
+  ];
+}
+
+export async function previewSearchMentions(input: {
+  workspacePath: string;
+  query: string;
+  kinds?: MentionKind[];
+  limit?: number;
+}): Promise<MentionCandidate[]> {
+  const q = input.query.trim().toLowerCase().replace(/^@/, "");
+  const all: MentionCandidate[] = [
+    {
+      kind: "file",
+      id: "src/App.tsx",
+      label: "App.tsx",
+      detail: "src/App.tsx",
+      insertText: "@src/App.tsx",
+      score: 500,
+    },
+    {
+      kind: "folder",
+      id: "src",
+      label: "src/",
+      detail: "folder",
+      insertText: "@src/",
+      score: 400,
+    },
+    {
+      kind: "session",
+      id: PREVIEW_SESSIONS[0].conversationId,
+      label: PREVIEW_SESSIONS[0].title,
+      detail: PREVIEW_SESSIONS[0].conversationId,
+      insertText: `@session:${PREVIEW_SESSIONS[0].conversationId}`,
+      score: 350,
+    },
+    {
+      kind: "mcp",
+      id: PREVIEW_MCP_SERVERS[0].name,
+      label: PREVIEW_MCP_SERVERS[0].name,
+      detail: `${PREVIEW_MCP_SERVERS[0].transportType} (enabled)`,
+      insertText: `@mcp:${PREVIEW_MCP_SERVERS[0].name}`,
+      score: 300,
+    },
+    {
+      kind: "rule",
+      id: `${input.workspacePath}\\AGENTS.md`,
+      label: "AGENTS.md",
+      detail: "AGENTS.md",
+      insertText: "@rule:AGENTS.md",
+      score: 280,
+    },
+  ];
+  const allowed = input.kinds?.length ? new Set(input.kinds) : null;
+  return all
+    .filter((c) => (!allowed || allowed.has(c.kind)))
+    .filter(
+      (c) =>
+        !q ||
+        c.label.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        c.insertText.toLowerCase().includes(q)
+    )
+    .slice(0, input.limit ?? 30);
 }

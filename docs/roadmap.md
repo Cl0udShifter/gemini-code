@@ -43,10 +43,10 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
 ---
 
 ## Milestone 3: Recursos do Antigravity 2.0 sobre o `agy` CLI (v0.6)
-- [ ] **`@` Mentions com autocomplete no composer**:
-  - [ ] `@arquivo` e `@pasta` (busca fuzzy no workspace ativo)
-  - [ ] `@sessao` (referenciar conversa anterior)
-  - [ ] `@mcp` e `@rule` (injetar contexto de servidores MCP ou regras locais)
+- [x] **`@` Mentions com autocomplete no composer**:
+  - [x] `@arquivo` e `@pasta` (busca fuzzy no workspace ativo)
+  - [x] `@sessao` (referenciar conversa anterior)
+  - [x] `@mcp` e `@rule` (injetar contexto de servidores MCP ou regras locais)
 - [ ] **Menu de `/` Slash Commands com typeahead**:
   - [ ] Listar comandos suportados pelo `agy` com descricao e atalho (`/compact`, `/diff`, `/context`, `/effort`, `/fork`, `/clear`, `/btw`, `/codesearch`, `/learn`, `/grill-me`)
   - [ ] Execucao integrada de `/fork` (ramificar conversa atual em nova sessao) e `/btw` (pergunta lateral rapida sem interromper o turno principal)

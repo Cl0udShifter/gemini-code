@@ -2,6 +2,7 @@ pub mod agy;
 pub mod commands;
 pub mod core;
 pub mod error;
+pub mod mentions;
 pub mod notifications;
 pub mod storage;
 pub mod workspace_files;
@@ -163,7 +164,9 @@ pub fn run() {
             commands::read_text_file,
             commands::list_workspace_dir,
             commands::search_workspace_files,
-            commands::read_workspace_file
+            commands::read_workspace_file,
+            commands::list_workspace_rules,
+            commands::search_mentions
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");
