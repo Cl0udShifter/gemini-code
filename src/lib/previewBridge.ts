@@ -5,6 +5,8 @@ import type {
   BtwResponse,
   CliSettingsDocument,
   EffortLevel,
+  ElicitationAction,
+  ElicitationRequest,
   ExecutionMode,
   HistoryItem,
   InspectedMediaAttachment,
@@ -56,6 +58,7 @@ export interface CoreEventHandlers {
   onSessionTitleUpdated?: (payload: SessionTitleUpdatedEvent) => void;
   onFilesChanged?: (payload: SessionFilesChangedEvent) => void;
   onAvailableCommands?: (payload: AvailableCommandsEvent) => void;
+  onElicitationRequest?: (payload: ElicitationRequest) => void;
 }
 
 const listeners = new Set<CoreEventHandlers>();
@@ -1195,4 +1198,37 @@ export async function previewInspectMediaAttachment(
       ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
       : null,
   };
+}
+
+const previewPendingElicitations = new Map<string, ElicitationRequest[]>();
+
+export async function previewGetPendingElicitations(
+  sessionId: string
+): Promise<ElicitationRequest[]> {
+  return (previewPendingElicitations.get(sessionId) ?? []).map((req) => ({
+    ...req,
+    fields: req.fields.map((f) => ({ ...f, options: f.options.map((o) => ({ ...o })) })),
+  }));
+}
+
+export async function previewRespondElicitation(input: {
+  sessionId: string;
+  requestId: string;
+  action: ElicitationAction;
+  content?: Record<string, unknown> | null;
+}): Promise<void> {
+  const list = previewPendingElicitations.get(input.sessionId) ?? [];
+  const next = list.filter((item) => item.requestId !== input.requestId);
+  previewPendingElicitations.set(input.sessionId, next);
+
+  const current = previewSessionsById.get(input.sessionId) ?? activeSession;
+  if (current && current.sessionId === input.sessionId) {
+    const updated: SessionState = {
+      ...current,
+      status: next.length > 0 ? "awaiting_input" : "running",
+    };
+    previewSessionsById.set(input.sessionId, updated);
+    activeSession = updated;
+    emit("onSessionState", updated);
+  }
 }

@@ -74,7 +74,7 @@ export interface SessionState {
   sessionId: string;
   conversationId: string;
   workspacePath: string;
-  status: "idle" | "running" | "awaiting_permission" | "awaiting_question" | "error";
+  status: "idle" | "running" | "awaiting_permission" | "awaiting_question" | "awaiting_input" | "error";
   model: string | null;
   effort: EffortLevel;
   mode: ExecutionMode;
@@ -112,6 +112,43 @@ export interface PermissionRequest {
   summary: string;
   parameters: Record<string, unknown>;
   diff: FileDiff | null;
+}
+
+export type ElicitationAction = "accept" | "decline" | "cancel";
+
+export type ElicitationFieldKind =
+  | "single_select"
+  | "multi_select"
+  | "text"
+  | "boolean"
+  | "number";
+
+export interface ElicitationOption {
+  value: string; // Choice value sent back in `content[field.name]` (e.g. `"1"`)
+  label: string; // Human-readable label shown on the interactive card
+  description: string | null;
+}
+
+export interface ElicitationField {
+  name: string; // Property key in `requestedSchema.properties` (e.g. `"q1"`)
+  label: string; // Question text / field title
+  description: string | null;
+  kind: ElicitationFieldKind;
+  required: boolean;
+  options: ElicitationOption[]; // Populated for `single_select` and `multi_select`
+  otherFieldName: string | null; // Paired free-form key (e.g. `"q1_other"`) when present in schema
+  otherLabel: string | null; // Paired free-form label (e.g. `"Other"`)
+  defaultValue: unknown;
+}
+
+export interface ElicitationRequest {
+  requestId: string;
+  sessionId: string;
+  toolCallId: string | null;
+  mode: string; // e.g. `"form"`
+  message: string;
+  fields: ElicitationField[]; // Naturally ordered (`q1`, `q2`, ..., `q10`) with `*_other` paired onto its parent field
+  rawSchema: unknown; // Original JSON Schema from `agy acp` `elicitation/create`
 }
 
 export type PermissionDecision = "allow_once" | "deny";
@@ -488,12 +525,14 @@ export interface ErrorPayload {
 | `ask_btw` | `{ sessionId: string, question: string }` | `BtwResponse` | Run a quick `/btw` side question on an ephemeral ACP session on the same workspace worker without interrupting the main session's running turn or polluting SQLite history |
 | `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
 | `inspect_media_attachment` | `{ path: string }` | `InspectedMediaAttachment` | Inspect and validate a local file dragged or picked from any local folder (rejects directories, missing files, >10 MB raster images, >20 MB general files with `INVALID_INPUT`) and return base64 thumbnail preview for raster images |
+| `respond_elicitation` | `{ sessionId: string, requestId: string, action: ElicitationAction, content?: Record<string, unknown> \| null }` | `void` | Reply to an active ACP `elicitation/create` interactive question (`accept` with selected answers map, `decline`, or `cancel`) and transition session status back to `running` |
+| `get_pending_elicitations` | `{ sessionId: string }` | `ElicitationRequest[]` | Return any unanswered `elicitation/create` requests currently waiting on the active session (useful when remounting or switching panes) |
 
 ## 6. Tauri Events (Core -> UI)
 
 | Event Name | Payload | Emitted When |
 | --- | --- | --- |
-| `agy://session-state` | `SessionState` | Session transitions between `idle`, `running`, `awaiting_permission`, `error` |
+| `agy://session-state` | `SessionState` | Session transitions between `idle`, `running`, `awaiting_permission`, `awaiting_input`, `error` |
 | `agy://text-delta` | `{ sessionId: string, turnId: string, delta: string, isThinking: boolean }` | Streaming response or reasoning chunk arrives |
 | `agy://tool-update` | `{ sessionId: string, turnId: string, tool: ToolCallState }` | Tool call starts, streams output, emits diff, or finishes |
 | `agy://permission-request` | `PermissionRequest` | `agy acp` pauses and requires user Allow/Deny approval |
@@ -506,6 +545,7 @@ export interface ErrorPayload {
 | `agy://session-title-updated` | `SessionTitleUpdatedEvent` | Emitted when the Core auto-assigns a human-readable session title (from ACP `session_info_update`/response, first user prompt, or first replayed user message) without overwriting existing/manual titles |
 | `agy://files-changed` | `SessionFilesChangedEvent` | Emitted when files are created/edited/deleted by tool calls in the active session and when a session finishes loading/resuming |
 | `agy://available-commands` | `AvailableCommandsEvent` | Emitted when `agy acp` sends `available_commands_update` (merged with built-in commands) or when a session is forked |
+| `agy://elicitation-request` | `ElicitationRequest` | Emitted when `agy acp` sends an `elicitation/create` interactive question (also triggers a background Windows toast when `notifyOnPermission` is enabled) |
 
 ## 7. Local SQLite Schema
 

@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use crate::core::{
     sanitize_acp_title, AccountQuotaSnapshot, AgentOption, ChangedFileStatus, CoreEvent,
-    EffortLevel, ExecutionMode, FileDiff, HistoryAttachment, HistoryItem, McpServerInfo,
+    EffortLevel, ElicitationAction, ElicitationField, ElicitationFieldKind, ElicitationOption,
+    ElicitationRequest, ExecutionMode, FileDiff, HistoryAttachment, HistoryItem, McpServerInfo,
     ModelOption, PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket, QuotaGroup,
     SessionChangedFile, SessionFilesChangedEvent, SlashCommandExecution, SlashCommandInfo,
     SlashCommandSource, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus,
@@ -39,6 +40,12 @@ pub struct ParsedPermissionRequest {
     pub deny_option_id: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ParsedElicitationRequest {
+    pub rpc_id: Value,
+    pub request: ElicitationRequest,
+}
+
 pub fn build_initialize_request(id: u64) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -46,7 +53,11 @@ pub fn build_initialize_request(id: u64) -> Value {
         "method": "initialize",
         "params": {
             "protocolVersion": 1,
-            "clientCapabilities": {},
+            "clientCapabilities": {
+                "elicitation": {
+                    "form": {}
+                }
+            },
             "clientInfo": {
                 "name": "gemini-code",
                 "version": env!("CARGO_PKG_VERSION")
@@ -243,6 +254,34 @@ pub fn build_permission_response(
         "result": {
             "outcome": outcome
         }
+    })
+}
+
+pub fn build_elicitation_response(
+    rpc_id: Value,
+    action: ElicitationAction,
+    content: Option<serde_json::Map<String, Value>>,
+) -> Value {
+    let action_str = match action {
+        ElicitationAction::Accept => "accept",
+        ElicitationAction::Decline => "decline",
+        ElicitationAction::Cancel => "cancel",
+    };
+
+    let result = match action {
+        ElicitationAction::Accept => json!({
+            "action": action_str,
+            "content": Value::Object(content.unwrap_or_default())
+        }),
+        ElicitationAction::Decline | ElicitationAction::Cancel => json!({
+            "action": action_str
+        }),
+    };
+
+    json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "result": result
     })
 }
 
@@ -936,6 +975,260 @@ pub fn parse_permission_request(
         allow_option_id,
         deny_option_id,
     }
+}
+
+pub fn parse_elicitation_request(
+    session_id: &str,
+    rpc_id: Value,
+    params: &Value,
+) -> ParsedElicitationRequest {
+    let tool_call_id = params
+        .get("toolCallId")
+        .or_else(|| params.get("tool_call_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let request_id = match &rpc_id {
+        Value::String(s) if !s.trim().is_empty() => s.clone(),
+        other => other.to_string(),
+    };
+
+    let mode = params
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("form")
+        .to_string();
+
+    let message = params
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("The agent has a question.")
+        .to_string();
+
+    let raw_schema = params
+        .get("requestedSchema")
+        .or_else(|| params.get("requested_schema"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
+    let fields = parse_elicitation_schema_fields(&raw_schema);
+
+    ParsedElicitationRequest {
+        rpc_id,
+        request: ElicitationRequest {
+            request_id,
+            session_id: session_id.to_string(),
+            tool_call_id,
+            mode,
+            message,
+            fields,
+            raw_schema,
+        },
+    }
+}
+
+fn parse_elicitation_schema_fields(schema: &Value) -> Vec<ElicitationField> {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+
+    let required_set: HashSet<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+
+    // Identify `*_other` sibling fields paired with choice fields (e.g. `q1_other` -> `q1`).
+    let mut paired_other_keys: HashSet<String> = HashSet::new();
+    for key in props.keys() {
+        if let Some(base) = key.strip_suffix("_other") {
+            if let Some(base_prop) = props.get(base) {
+                let (base_kind, _) = classify_elicitation_property(base_prop);
+                if matches!(
+                    base_kind,
+                    ElicitationFieldKind::SingleSelect | ElicitationFieldKind::MultiSelect
+                ) {
+                    paired_other_keys.insert(key.clone());
+                }
+            }
+        }
+    }
+
+    let mut keys: Vec<&String> = props
+        .keys()
+        .filter(|k| !paired_other_keys.contains(k.as_str()))
+        .collect();
+    keys.sort_by(|a, b| compare_field_keys_naturally(a, b));
+
+    let mut fields = Vec::with_capacity(keys.len());
+    for key in keys {
+        let prop = &props[key];
+        let (kind, options) = classify_elicitation_property(prop);
+        let label = prop
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(key.as_str())
+            .to_string();
+        let description = prop
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let default_value = prop.get("default").cloned();
+
+        let other_key = format!("{key}_other");
+        let (other_field_name, other_label) = if paired_other_keys.contains(&other_key) {
+            let lbl = props
+                .get(&other_key)
+                .and_then(|p| p.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Other")
+                .to_string();
+            (Some(other_key), Some(lbl))
+        } else {
+            (None, None)
+        };
+
+        fields.push(ElicitationField {
+            name: key.clone(),
+            label,
+            description,
+            kind,
+            required: required_set.contains(key.as_str()),
+            options,
+            other_field_name,
+            other_label,
+            default_value,
+        });
+    }
+
+    fields
+}
+
+fn classify_elicitation_property(prop: &Value) -> (ElicitationFieldKind, Vec<ElicitationOption>) {
+    let ty = prop.get("type").and_then(Value::as_str).unwrap_or("string");
+
+    if ty == "array" {
+        let items = prop.get("items").unwrap_or(&Value::Null);
+        let opts = extract_schema_options(items);
+        if !opts.is_empty() {
+            return (ElicitationFieldKind::MultiSelect, opts);
+        }
+        return (ElicitationFieldKind::Text, Vec::new());
+    }
+
+    if ty == "boolean" {
+        return (ElicitationFieldKind::Boolean, Vec::new());
+    }
+
+    if ty == "number" || ty == "integer" {
+        return (ElicitationFieldKind::Number, Vec::new());
+    }
+
+    let opts = extract_schema_options(prop);
+    if !opts.is_empty() {
+        return (ElicitationFieldKind::SingleSelect, opts);
+    }
+
+    (ElicitationFieldKind::Text, Vec::new())
+}
+
+fn extract_schema_options(node: &Value) -> Vec<ElicitationOption> {
+    if let Some(variants) = node
+        .get("oneOf")
+        .or_else(|| node.get("anyOf"))
+        .and_then(Value::as_array)
+    {
+        let mut out = Vec::with_capacity(variants.len());
+        for item in variants {
+            let Some(val) = item.get("const").and_then(value_to_option_string) else {
+                continue;
+            };
+            let label = item
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(val.as_str())
+                .to_string();
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            out.push(ElicitationOption {
+                value: val,
+                label,
+                description,
+            });
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(enum_vals) = node.get("enum").and_then(Value::as_array) {
+        let enum_names = node.get("enumNames").and_then(Value::as_array);
+        let mut out = Vec::with_capacity(enum_vals.len());
+        for (idx, item) in enum_vals.iter().enumerate() {
+            let Some(val) = value_to_option_string(item) else {
+                continue;
+            };
+            let label = enum_names
+                .and_then(|names| names.get(idx))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(val.as_str())
+                .to_string();
+            out.push(ElicitationOption {
+                value: val,
+                label,
+                description: None,
+            });
+        }
+        return out;
+    }
+
+    Vec::new()
+}
+
+fn value_to_option_string(val: &Value) -> Option<String> {
+    match val {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn compare_field_keys_naturally(a: &str, b: &str) -> std::cmp::Ordering {
+    fn split_prefix_num(s: &str) -> (&str, Option<u64>) {
+        let idx = s.find(|c: char| c.is_ascii_digit());
+        if let Some(i) = idx {
+            let (prefix, rest) = s.split_at(i);
+            if let Ok(num) = rest.parse::<u64>() {
+                return (prefix, Some(num));
+            }
+        }
+        (s, None)
+    }
+
+    let (ap, an) = split_prefix_num(a);
+    let (bp, bn) = split_prefix_num(b);
+    ap.cmp(bp).then_with(|| an.cmp(&bn)).then_with(|| a.cmp(b))
 }
 
 pub fn extract_token_usage(value: &Value) -> Option<TokenUsage> {
@@ -2053,5 +2346,100 @@ Installed plugins:
             }
             other => panic!("expected User item, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_elicitation_schema_with_choice_other_and_generic_fields() {
+        let init = build_initialize_request(1);
+        assert!(init["params"]["clientCapabilities"]["elicitation"]["form"].is_object());
+
+        let params = json!({
+            "sessionId": "s-1",
+            "toolCallId": "call_999",
+            "mode": "form",
+            "message": "The agent has a question.",
+            "requestedSchema": {
+                "type": "object",
+                "required": ["q1"],
+                "properties": {
+                    "q10": {
+                        "type": "boolean",
+                        "title": "Enable verbose logs?",
+                        "default": false
+                    },
+                    "q2": {
+                        "type": "array",
+                        "title": "Select targets",
+                        "items": {
+                            "oneOf": [
+                                { "const": "1", "title": "Windows" },
+                                { "const": "2", "title": "macOS" }
+                            ]
+                        }
+                    },
+                    "q2_other": {
+                        "type": "string",
+                        "title": "Other OS"
+                    },
+                    "q1": {
+                        "type": "string",
+                        "title": "Pick a color",
+                        "oneOf": [
+                            { "const": "1", "title": "Red" },
+                            { "const": "2", "title": "Blue" }
+                        ]
+                    },
+                    "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": "Optional free-form answer"
+                    },
+                    "retries": {
+                        "type": "integer",
+                        "title": "Max retries"
+                    }
+                }
+            }
+        });
+
+        let parsed = parse_elicitation_request("sess-1", json!("1"), &params);
+        assert_eq!(parsed.request.request_id, "1");
+        assert_eq!(parsed.request.tool_call_id.as_deref(), Some("call_999"));
+        assert_eq!(parsed.request.fields.len(), 4);
+
+        // Natural ordering: q1, q2, q10, retries
+        assert_eq!(parsed.request.fields[0].name, "q1");
+        assert_eq!(parsed.request.fields[0].kind, ElicitationFieldKind::SingleSelect);
+        assert!(parsed.request.fields[0].required);
+        assert_eq!(parsed.request.fields[0].options.len(), 2);
+        assert_eq!(parsed.request.fields[0].other_field_name.as_deref(), Some("q1_other"));
+        assert_eq!(parsed.request.fields[0].other_label.as_deref(), Some("Other"));
+
+        assert_eq!(parsed.request.fields[1].name, "q2");
+        assert_eq!(parsed.request.fields[1].kind, ElicitationFieldKind::MultiSelect);
+        assert_eq!(parsed.request.fields[1].options.len(), 2);
+        assert_eq!(parsed.request.fields[1].other_field_name.as_deref(), Some("q2_other"));
+        assert_eq!(parsed.request.fields[1].other_label.as_deref(), Some("Other OS"));
+
+        assert_eq!(parsed.request.fields[2].name, "q10");
+        assert_eq!(parsed.request.fields[2].kind, ElicitationFieldKind::Boolean);
+        assert_eq!(parsed.request.fields[2].default_value, Some(json!(false)));
+
+        assert_eq!(parsed.request.fields[3].name, "retries");
+        assert_eq!(parsed.request.fields[3].kind, ElicitationFieldKind::Number);
+
+        let mut content = serde_json::Map::new();
+        content.insert("q1".to_string(), json!("1"));
+        let accept = build_elicitation_response(json!("1"), ElicitationAction::Accept, Some(content));
+        assert_eq!(accept["result"]["action"], "accept");
+        assert_eq!(accept["result"]["content"]["q1"], "1");
+
+        let decline = build_elicitation_response(json!("1"), ElicitationAction::Decline, None);
+        assert_eq!(decline["result"]["action"], "decline");
+        assert!(decline["result"].get("content").is_none());
+
+        let cancel = build_elicitation_response(json!("1"), ElicitationAction::Cancel, None);
+        assert_eq!(cancel["result"]["action"], "cancel");
+        assert!(cancel["result"].get("content").is_none());
     }
 }

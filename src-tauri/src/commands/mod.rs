@@ -9,12 +9,12 @@ use crate::agy::session_manager::{
 };
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, BtwResponse,
-    CliSettingsDocument, EffortLevel, ExecutionMode, HistoryItem, InspectedMediaAttachment,
-    McpServerInfo, MentionCandidate, MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout,
-    NotificationPreferences, PermissionDecision, PluginInfo, PromptMediaAttachment, PromptMention,
-    SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo,
-    TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
-    WorkspaceRuleInfo,
+    CliSettingsDocument, EffortLevel, ElicitationAction, ElicitationRequest, ExecutionMode,
+    HistoryItem, InspectedMediaAttachment, McpServerInfo, MentionCandidate, MentionKind,
+    ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences, PermissionDecision,
+    PluginInfo, PromptMediaAttachment, PromptMention, SessionContextStatus,
+    SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo, TokenUsage,
+    Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch, WorkspaceRuleInfo,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::media;
@@ -233,6 +233,27 @@ pub async fn respond_permission(
     manager
         .respond_permission(&session_id, &request_id, decision)
         .await
+}
+
+#[tauri::command]
+pub async fn respond_elicitation(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+    request_id: String,
+    action: ElicitationAction,
+    content: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<(), AppError> {
+    manager
+        .respond_elicitation(&session_id, &request_id, action, content)
+        .await
+}
+
+#[tauri::command]
+pub async fn get_pending_elicitations(
+    manager: State<'_, Arc<SessionManager>>,
+    session_id: String,
+) -> Result<Vec<ElicitationRequest>, AppError> {
+    manager.get_pending_elicitations(&session_id).await
 }
 
 #[tauri::command]

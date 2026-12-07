@@ -16,6 +16,7 @@ pub const EVENT_SESSION_HISTORY: &str = "agy://session-history";
 pub const EVENT_SESSION_TITLE_UPDATED: &str = "agy://session-title-updated";
 pub const EVENT_FILES_CHANGED: &str = "agy://files-changed";
 pub const EVENT_AVAILABLE_COMMANDS: &str = "agy://available-commands";
+pub const EVENT_ELICITATION_REQUEST: &str = "agy://elicitation-request";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +129,7 @@ pub enum SessionStatus {
     Running,
     AwaitingPermission,
     AwaitingQuestion,
+    AwaitingInput,
     Error,
 }
 
@@ -441,6 +443,23 @@ pub fn build_desktop_notification(
             };
             Some(DesktopNotification {
                 title: "Gemini Code: Approval required".to_string(),
+                body,
+            })
+        }
+        CoreEvent::ElicitationRequest(req) if prefs.notify_on_permission => {
+            let first_prompt = req
+                .fields
+                .first()
+                .map(|f| f.label.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| req.message.trim());
+            let body = if first_prompt.is_empty() {
+                "The agent is waiting for your answer.".to_string()
+            } else {
+                truncate_chars(first_prompt, 140)
+            };
+            Some(DesktopNotification {
+                title: "Gemini Code: Question for you".to_string(),
                 body,
             })
         }
@@ -1161,6 +1180,58 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ElicitationAction {
+    Accept,
+    Decline,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ElicitationFieldKind {
+    SingleSelect,
+    MultiSelect,
+    Text,
+    Boolean,
+    Number,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationOption {
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationField {
+    pub name: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub kind: ElicitationFieldKind,
+    pub required: bool,
+    pub options: Vec<ElicitationOption>,
+    pub other_field_name: Option<String>,
+    pub other_label: Option<String>,
+    pub default_value: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationRequest {
+    pub request_id: String,
+    pub session_id: String,
+    pub tool_call_id: Option<String>,
+    pub mode: String,
+    pub message: String,
+    pub fields: Vec<ElicitationField>,
+    pub raw_schema: Value,
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     SessionState(SessionState),
@@ -1176,6 +1247,7 @@ pub enum CoreEvent {
     SessionTitleUpdated(SessionTitleUpdatedEvent),
     FilesChanged(SessionFilesChangedEvent),
     AvailableCommands(AvailableCommandsEvent),
+    ElicitationRequest(ElicitationRequest),
 }
 
 pub fn now_unix_ms() -> i64 {
@@ -1271,6 +1343,32 @@ mod tests {
             notify_on_permission: false,
             ..prefs.clone()
         };
+
+        let elic_ev = CoreEvent::ElicitationRequest(ElicitationRequest {
+            request_id: "elic-1".to_string(),
+            session_id: "s1".to_string(),
+            tool_call_id: Some("call_1".to_string()),
+            mode: "form".to_string(),
+            message: "The agent has a question.".to_string(),
+            fields: vec![ElicitationField {
+                name: "q1".to_string(),
+                label: "Pick a color".to_string(),
+                description: None,
+                kind: ElicitationFieldKind::SingleSelect,
+                required: false,
+                options: vec![],
+                other_field_name: None,
+                other_label: None,
+                default_value: None,
+            }],
+            raw_schema: serde_json::json!({}),
+        });
+        assert!(build_desktop_notification(&elic_ev, &prefs, false).is_none());
+        let elic_notif =
+            build_desktop_notification(&elic_ev, &prefs, true).expect("elicitation toast");
+        assert_eq!(elic_notif.title, "Gemini Code: Question for you");
+        assert_eq!(elic_notif.body, "Pick a color");
+        assert!(build_desktop_notification(&elic_ev, &no_perm, true).is_none());
         assert!(build_desktop_notification(&perm_ev, &no_perm, true).is_none());
 
         // Default threshold (0ms) notifies as soon as the AI finishes and waits for next prompt

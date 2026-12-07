@@ -11,6 +11,7 @@ import {
   previewForkSession,
   previewGetNotificationPreferences,
   previewGetPaneLayout,
+  previewGetPendingElicitations,
   previewGetPreference,
   previewGetSessionChangedFiles,
   previewGetSessionHistory,
@@ -31,6 +32,7 @@ import {
   previewReadWorkspaceFile,
   previewRemoveWorkspace,
   previewRenameSession,
+  previewRespondElicitation,
   previewRespondPermission,
   previewSavePaneLayout,
   previewSearchMentions,
@@ -62,6 +64,7 @@ export const AGY_EVENTS = {
   SESSION_TITLE_UPDATED: "agy://session-title-updated",
   FILES_CHANGED: "agy://files-changed",
   AVAILABLE_COMMANDS: "agy://available-commands",
+  ELICITATION_REQUEST: "agy://elicitation-request",
 } as const;
 
 export const PREF_KEYS = {
@@ -151,6 +154,7 @@ export type SessionStatus =
   | "running"
   | "awaiting_permission"
   | "awaiting_question"
+  | "awaiting_input"
   | "error";
 
 export interface SessionState {
@@ -428,6 +432,43 @@ export interface BtwResponse {
   usage: TokenUsage | null;
 }
 
+export type ElicitationAction = "accept" | "decline" | "cancel";
+
+export type ElicitationFieldKind =
+  | "single_select"
+  | "multi_select"
+  | "text"
+  | "boolean"
+  | "number";
+
+export interface ElicitationOption {
+  value: string;
+  label: string;
+  description: string | null;
+}
+
+export interface ElicitationField {
+  name: string;
+  label: string;
+  description: string | null;
+  kind: ElicitationFieldKind;
+  required: boolean;
+  options: ElicitationOption[];
+  otherFieldName: string | null;
+  otherLabel: string | null;
+  defaultValue: unknown;
+}
+
+export interface ElicitationRequest {
+  requestId: string;
+  sessionId: string;
+  toolCallId: string | null;
+  mode: string;
+  message: string;
+  fields: ElicitationField[];
+  rawSchema: unknown;
+}
+
 export interface TextDeltaEvent {
   sessionId: string;
   turnId: string;
@@ -632,6 +673,28 @@ export async function respondPermission(input: {
 }): Promise<void> {
   if (!isTauriRuntime()) return previewRespondPermission(input);
   return invoke<void>("respond_permission", input);
+}
+
+export async function respondElicitation(input: {
+  sessionId: string;
+  requestId: string;
+  action: ElicitationAction;
+  content?: Record<string, unknown> | null;
+}): Promise<void> {
+  if (!isTauriRuntime()) return previewRespondElicitation(input);
+  return invoke<void>("respond_elicitation", {
+    sessionId: input.sessionId,
+    requestId: input.requestId,
+    action: input.action,
+    content: input.content ?? null,
+  });
+}
+
+export async function getPendingElicitations(
+  sessionId: string
+): Promise<ElicitationRequest[]> {
+  if (!isTauriRuntime()) return previewGetPendingElicitations(sessionId);
+  return invoke<ElicitationRequest[]>("get_pending_elicitations", { sessionId });
 }
 
 export async function updateSessionOptions(input: {
@@ -1163,6 +1226,14 @@ export async function subscribeCoreEvents(
     const fn = handlers.onAvailableCommands;
     unlisteners.push(
       await listen<AvailableCommandsEvent>(AGY_EVENTS.AVAILABLE_COMMANDS, (e) =>
+        fn(e.payload)
+      )
+    );
+  }
+  if (handlers.onElicitationRequest) {
+    const fn = handlers.onElicitationRequest;
+    unlisteners.push(
+      await listen<ElicitationRequest>(AGY_EVENTS.ELICITATION_REQUEST, (e) =>
         fn(e.payload)
       )
     );

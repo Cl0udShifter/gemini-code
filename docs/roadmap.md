@@ -56,8 +56,8 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
   - [ ] Aba **Subagents**: monitorar subagentes disparados durante um turno e aprovar acoes pendentes
   - [ ] Aba **Artifacts**: visualizar planos, relatorios e documentos Markdown gerados pela IA com botao de revisao/aprovacao
   - [ ] Aba **Output / Comandos**: historico pesquisavel de comandos executados e seus exit codes
-- [ ] **Elicitation / Perguntas interativas nativas**:
-  - [ ] Renderizar perguntas de multipla escolha emitidas pelo `agy acp` como cartoes interativos clicaveis no chat
+- [x] **Elicitation / Perguntas interativas nativas**:
+  - [x] Renderizar perguntas de multipla escolha emitidas pelo `agy acp` como cartoes interativos clicaveis no chat
 - [ ] **Gerenciador visual de Skills, Rules e Hooks**:
   - [ ] Inspecionar skills, rules e hooks ativos no workspace e no perfil global (`~/.gemini/`) sem precisar abrir o explorador de arquivos
 - [ ] **Editor visual de Permissoes e Sandbox (Global e por Workspace)**:

@@ -15,9 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use crate::agy::session_manager::{EventSink, SessionManager};
 use crate::core::{
     build_desktop_notification, CoreEvent, EVENT_AVAILABLE_COMMANDS, EVENT_CONTEXT_UPDATE,
-    EVENT_FILES_CHANGED, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR, EVENT_SESSION_HISTORY,
-    EVENT_SESSION_STATE, EVENT_SESSION_TITLE_UPDATED, EVENT_STDERR_LINE, EVENT_TEXT_DELTA,
-    EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
+    EVENT_ELICITATION_REQUEST, EVENT_FILES_CHANGED, EVENT_PERMISSION_REQUEST, EVENT_SESSION_ERROR,
+    EVENT_SESSION_HISTORY, EVENT_SESSION_STATE, EVENT_SESSION_TITLE_UPDATED, EVENT_STDERR_LINE,
+    EVENT_TEXT_DELTA, EVENT_TOOL_UPDATE, EVENT_TURN_COMPLETE, EVENT_USAGE_UPDATE,
 };
 use crate::storage::AppStore;
 
@@ -40,7 +40,9 @@ impl TauriEventSink {
     fn maybe_notify(&self, event: &CoreEvent) {
         if !matches!(
             event,
-            CoreEvent::PermissionRequest(_) | CoreEvent::TurnComplete(_)
+            CoreEvent::PermissionRequest(_)
+                | CoreEvent::ElicitationRequest(_)
+                | CoreEvent::TurnComplete(_)
         ) {
             return;
         }
@@ -96,6 +98,9 @@ impl EventSink for TauriEventSink {
             CoreEvent::AvailableCommands(p) => {
                 let _ = self.app.emit(EVENT_AVAILABLE_COMMANDS, p);
             }
+            CoreEvent::ElicitationRequest(p) => {
+                let _ = self.app.emit(EVENT_ELICITATION_REQUEST, p);
+            }
         }
     }
 }
@@ -142,6 +147,8 @@ pub fn run() {
             commands::send_prompt,
             commands::cancel_turn,
             commands::respond_permission,
+            commands::respond_elicitation,
+            commands::get_pending_elicitations,
             commands::update_session_options,
             commands::list_models,
             commands::rename_session,

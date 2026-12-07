@@ -14,13 +14,14 @@ use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::agy::protocol::{
-    build_cancel_notification, build_initialize_request, build_permission_response,
-    build_prompt_request, build_session_fork_request, build_session_load_request,
-    build_session_new_request, build_set_config_option_request, build_set_effort_request,
-    build_set_mode_request, extract_context_snapshot, extract_session_title_from_response,
-    extract_session_title_from_update, extract_token_usage, parse_acp_line,
-    parse_available_commands_update, parse_permission_request, translate_session_update,
-    AcpInbound, ChangedFilesTracker, ParsedPermissionRequest, ReplayAccumulator,
+    build_cancel_notification, build_elicitation_response, build_initialize_request,
+    build_permission_response, build_prompt_request, build_session_fork_request,
+    build_session_load_request, build_session_new_request, build_set_config_option_request,
+    build_set_effort_request, build_set_mode_request, extract_context_snapshot,
+    extract_session_title_from_response, extract_session_title_from_update, extract_token_usage,
+    parse_acp_line, parse_available_commands_update, parse_elicitation_request,
+    parse_permission_request, translate_session_update, AcpInbound, ChangedFilesTracker,
+    ParsedElicitationRequest, ParsedPermissionRequest, ReplayAccumulator,
 };
 #[cfg(windows)]
 use crate::agy::win_process::{spawn_hidden_acp, HiddenChildHandle};
@@ -49,11 +50,11 @@ type AcpChild = HiddenChildHandle;
 type AcpChild = Child;
 use crate::core::{
     builtin_slash_commands, derive_session_title, merge_slash_commands, now_unix_ms,
-    AvailableCommandsEvent, BtwResponse, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
-    PermissionDecision, PromptMediaAttachment, PromptMention, SessionContextStatus,
-    SessionErrorEvent, SessionFilesChangedEvent, SessionHistoryEvent, SessionState, SessionStatus,
-    SessionTitleUpdatedEvent, SlashCommandInfo, StderrLineEvent, TokenUsage, TurnCompleteEvent,
-    TurnCompleteStatus, UsageUpdateEvent,
+    AvailableCommandsEvent, BtwResponse, CoreEvent, EffortLevel, ElicitationAction,
+    ElicitationRequest, ExecutionMode, HistoryItem, PermissionDecision, PromptMediaAttachment,
+    PromptMention, SessionContextStatus, SessionErrorEvent, SessionFilesChangedEvent,
+    SessionHistoryEvent, SessionState, SessionStatus, SessionTitleUpdatedEvent, SlashCommandInfo,
+    StderrLineEvent, TokenUsage, TurnCompleteEvent, TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::media;
@@ -195,6 +196,7 @@ struct ActiveSession {
     available_commands: RwLock<Vec<SlashCommandInfo>>,
     active_turn_id: RwLock<Option<String>>,
     pending_permissions: Mutex<HashMap<String, ParsedPermissionRequest>>,
+    pending_elicitations: Mutex<HashMap<String, ParsedElicitationRequest>>,
 }
 
 impl ActiveSession {
@@ -456,6 +458,7 @@ impl SessionManager {
             available_commands: RwLock::new(builtin_slash_commands()),
             active_turn_id: RwLock::new(None),
             pending_permissions: Mutex::new(HashMap::new()),
+            pending_elicitations: Mutex::new(HashMap::new()),
         });
 
         worker
@@ -700,6 +703,7 @@ impl SessionManager {
             };
 
             *session_clone.active_turn_id.write().await = None;
+            session_clone.pending_elicitations.lock().await.clear();
             {
                 let mut st = session_clone.state.write().await;
                 st.status = if status == TurnCompleteStatus::Error {
@@ -772,6 +776,53 @@ impl SessionManager {
         st.status = SessionStatus::Running;
         self.sink.emit(CoreEvent::SessionState(st.clone()));
         Ok(())
+    }
+
+    pub async fn respond_elicitation(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        action: ElicitationAction,
+        content: Option<serde_json::Map<String, Value>>,
+    ) -> Result<(), AppError> {
+        let session = self.get_session(session_id).await?;
+        let pending = session
+            .pending_elicitations
+            .lock()
+            .await
+            .remove(request_id)
+            .ok_or_else(|| {
+                AppError::with_details(
+                    ErrorCode::InvalidInput,
+                    "No pending elicitation request with that id",
+                    request_id,
+                )
+            })?;
+
+        let response = build_elicitation_response(pending.rpc_id, action, content);
+        session.worker.send_json(&response).await?;
+
+        let has_more_elicitations = !session.pending_elicitations.lock().await.is_empty();
+        let has_pending_perms = !session.pending_permissions.lock().await.is_empty();
+        let mut st = session.state.write().await;
+        st.status = if has_more_elicitations {
+            SessionStatus::AwaitingInput
+        } else if has_pending_perms {
+            SessionStatus::AwaitingPermission
+        } else {
+            SessionStatus::Running
+        };
+        self.sink.emit(CoreEvent::SessionState(st.clone()));
+        Ok(())
+    }
+
+    pub async fn get_pending_elicitations(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<ElicitationRequest>, AppError> {
+        let session = self.get_session(session_id).await?;
+        let map = session.pending_elicitations.lock().await;
+        Ok(map.values().map(|p| p.request.clone()).collect())
     }
 
     pub async fn update_session_options(
@@ -917,6 +968,7 @@ impl SessionManager {
             available_commands: RwLock::new(parent_commands.clone()),
             active_turn_id: RwLock::new(None),
             pending_permissions: Mutex::new(HashMap::new()),
+            pending_elicitations: Mutex::new(HashMap::new()),
         });
 
         worker
@@ -1372,6 +1424,24 @@ fn spawn_stdout_reader_with_pipe(
                                 sink.emit(CoreEvent::SessionState(st.clone()));
                             }
                             sink.emit(CoreEvent::PermissionRequest(req_payload));
+                        }
+                    } else if method == "elicitation/create" {
+                        if let Some(session) = resolve_target_session(&worker, &params).await {
+                            let parsed =
+                                parse_elicitation_request(&session.session_id, id, &params);
+                            let req_payload = parsed.request.clone();
+                            session
+                                .pending_elicitations
+                                .lock()
+                                .await
+                                .insert(req_payload.request_id.clone(), parsed);
+
+                            {
+                                let mut st = session.state.write().await;
+                                st.status = SessionStatus::AwaitingInput;
+                                sink.emit(CoreEvent::SessionState(st.clone()));
+                            }
+                            sink.emit(CoreEvent::ElicitationRequest(req_payload));
                         }
                     }
                 }
