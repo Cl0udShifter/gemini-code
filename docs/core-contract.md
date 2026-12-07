@@ -202,8 +202,33 @@ export interface SessionContextStatus {
   compactionCount: number;
 }
 
+export type MediaAttachmentKind = "image" | "resource";
+
+export interface PromptMediaAttachment {
+  name: string;
+  mimeType?: string | null;
+  path?: string | null; // Local file path (drag-and-drop / file picker from any local folder)
+  dataBase64?: string | null; // Raw base64 or `data:<mime>;base64,...` (clipboard paste `Ctrl+V`)
+}
+
+export interface InspectedMediaAttachment {
+  kind: MediaAttachmentKind;
+  name: string;
+  path: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewBase64: string | null; // Present for raster images (png, jpeg, webp, gif <= 10 MB)
+}
+
+export interface HistoryAttachment {
+  kind: MediaAttachmentKind;
+  name: string;
+  mimeType: string;
+  path: string | null;
+}
+
 export type HistoryItem =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; attachments?: HistoryAttachment[] }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; tool: ToolCallState };
@@ -422,7 +447,7 @@ export interface ErrorPayload {
 | `list_sessions` | `{ workspaceId?: string }` | `SessionSummary[]` | Merge `agy conversations list` with SQLite metadata |
 | `start_session` | `{ workspacePath: string, conversationId?: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Spawn hidden `agy acp` and initialize or resume thread |
 | `close_session` | `{ sessionId: string }` | `void` | Gracefully shut down `agy acp` subprocess |
-| `send_prompt` | `{ sessionId: string, text: string, attachments?: string[], mentions?: PromptMention[] }` | `void` | Send user prompt or mid-turn steering message with optional attachments and structured `@` mentions (`file`/`folder` as ACP `resource_link`, `rule` content up to 32 KB, `mcp`/`session` context blocks) |
+| `send_prompt` | `{ sessionId: string, text: string, attachments?: string[], mentions?: PromptMention[], media?: PromptMediaAttachment[] }` | `void` | Send user prompt or mid-turn steering message with optional attachments, structured `@` mentions (`file`/`folder` as ACP `resource_link`, `rule` content up to 32 KB, `mcp`/`session` context blocks), and structured `media` attachments (pasted/dropped raster images as ACP `image` base64 blocks up to 10 MB; other local files as ACP `resource_link` with `mimeType` up to 20 MB; max 10 attachments per prompt) |
 | `cancel_turn` | `{ sessionId: string }` | `void` | Cancel in-flight generation and pending tool calls |
 | `respond_permission` | `{ sessionId: string, requestId: string, decision: PermissionDecision }` | `void` | Send explicit user Allow/Deny decision to `agy acp` |
 | `update_session_options` | `{ sessionId: string, model?: string, effort?: EffortLevel, mode?: ExecutionMode }` | `SessionState` | Update active model, effort, or execution mode |
@@ -462,6 +487,7 @@ export interface ErrorPayload {
 | `fork_session` | `{ sessionId: string, title?: string \| null }` | `SessionState` | Branch an active conversation via ACP `session/fork` into a new live session on the same workspace worker, preserving parent history and emitting initial state/history/commands events |
 | `ask_btw` | `{ sessionId: string, question: string }` | `BtwResponse` | Run a quick `/btw` side question on an ephemeral ACP session on the same workspace worker without interrupting the main session's running turn or polluting SQLite history |
 | `read_text_file` | `{ path: string }` | `string` | Read a local UTF-8 text file (capped at 512 KB) for `file` and `preview` panes |
+| `inspect_media_attachment` | `{ path: string }` | `InspectedMediaAttachment` | Inspect and validate a local file dragged or picked from any local folder (rejects directories, missing files, >10 MB raster images, >20 MB general files with `INVALID_INPUT`) and return base64 thumbnail preview for raster images |
 
 ## 6. Tauri Events (Core -> UI)
 

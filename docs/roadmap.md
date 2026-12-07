@@ -50,8 +50,8 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
 - [x] **Menu de `/` Slash Commands com typeahead**:
   - [x] Listar comandos suportados pelo `agy` com descricao e atalho (`/compact`, `/diff`, `/context`, `/effort`, `/fork`, `/clear`, `/btw`, `/codesearch`, `/learn`, `/grill-me`)
   - [x] Execucao integrada de `/fork` (ramificar conversa atual em nova sessao) e `/btw` (pergunta lateral rapida sem interromper o turno principal)
-- [ ] **Upload e colagem de midia (`Ctrl+V` e drag-and-drop)**:
-  - [ ] Colar screenshots da area de transferencia ou arrastar imagens/arquivos para o composer enviando blocos `image` / `resource` via `agy acp`
+- [x] **Upload e colagem de midia (`Ctrl+V` e drag-and-drop)**:
+  - [x] Colar screenshots da area de transferencia ou arrastar imagens/arquivos para o composer enviando blocos `image` / `resource` via `agy acp`
 - [ ] **Auxiliary Pane (estilo Antigravity 2.0)**:
   - [ ] Aba **Subagents**: monitorar subagentes disparados durante um turno e aprovar acoes pendentes
   - [ ] Aba **Artifacts**: visualizar planos, relatorios e documentos Markdown gerados pela IA com botao de revisao/aprovacao

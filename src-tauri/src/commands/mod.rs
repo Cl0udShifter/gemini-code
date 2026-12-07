@@ -9,13 +9,15 @@ use crate::agy::session_manager::{
 };
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, BtwResponse,
-    CliSettingsDocument, EffortLevel, ExecutionMode, HistoryItem, McpServerInfo, MentionCandidate,
-    MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences,
-    PermissionDecision, PluginInfo, PromptMention, SessionContextStatus, SessionFilesChangedEvent,
-    SessionState, SessionSummary, SlashCommandInfo, TokenUsage, Workspace, WorkspaceDirEntry,
-    WorkspaceFileContent, WorkspaceFileMatch, WorkspaceRuleInfo,
+    CliSettingsDocument, EffortLevel, ExecutionMode, HistoryItem, InspectedMediaAttachment,
+    McpServerInfo, MentionCandidate, MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout,
+    NotificationPreferences, PermissionDecision, PluginInfo, PromptMediaAttachment, PromptMention,
+    SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo,
+    TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
+    WorkspaceRuleInfo,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::media;
 use crate::mentions;
 use crate::notifications;
 use crate::storage::AppStore;
@@ -200,6 +202,7 @@ pub async fn send_prompt(
     text: String,
     attachments: Option<Vec<String>>,
     mentions: Option<Vec<PromptMention>>,
+    media: Option<Vec<PromptMediaAttachment>>,
 ) -> Result<(), AppError> {
     manager
         .send_prompt(
@@ -207,6 +210,7 @@ pub async fn send_prompt(
             text,
             attachments.unwrap_or_default(),
             mentions.unwrap_or_default(),
+            media.unwrap_or_default(),
         )
         .await
 }
@@ -703,6 +707,11 @@ pub(crate) fn read_text_file_bounded(raw_path: &str) -> Result<String, AppError>
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, AppError> {
     read_text_file_bounded(&path)
+}
+
+#[tauri::command]
+pub fn inspect_media_attachment(path: String) -> Result<InspectedMediaAttachment, AppError> {
+    media::inspect_media_attachment(&path)
 }
 
 #[cfg(test)]

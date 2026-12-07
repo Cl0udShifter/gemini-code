@@ -4,13 +4,14 @@ use serde_json::{json, Value};
 
 use crate::core::{
     sanitize_acp_title, AccountQuotaSnapshot, AgentOption, ChangedFileStatus, CoreEvent,
-    EffortLevel, ExecutionMode, FileDiff, HistoryItem, McpServerInfo, ModelOption,
-    PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket, QuotaGroup,
+    EffortLevel, ExecutionMode, FileDiff, HistoryAttachment, HistoryItem, McpServerInfo,
+    ModelOption, PermissionDecision, PermissionRequest, PluginInfo, QuotaBucket, QuotaGroup,
     SessionChangedFile, SessionFilesChangedEvent, SlashCommandExecution, SlashCommandInfo,
     SlashCommandSource, TextDeltaEvent, TokenUsage, ToolCallState, ToolCallStatus,
     ToolUpdateEvent, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::media::ResolvedMediaAttachments;
 
 #[derive(Debug, Clone)]
 pub enum AcpInbound {
@@ -99,6 +100,7 @@ pub fn build_prompt_request(
     attachments: &[String],
     context_blocks: &[String],
     extra_resource_links: &[(String, String)],
+    media: &ResolvedMediaAttachments,
 ) -> Value {
     let mut blocks = Vec::new();
     for ctx in context_blocks {
@@ -110,10 +112,17 @@ pub fn build_prompt_request(
             }));
         }
     }
-    if !text.trim().is_empty() || blocks.is_empty() {
+    if !text.trim().is_empty() {
         blocks.push(json!({
             "type": "text",
             "text": text
+        }));
+    }
+    for img in &media.image_blocks {
+        blocks.push(json!({
+            "type": "image",
+            "data": img.data,
+            "mimeType": img.mime_type
         }));
     }
     for path in attachments {
@@ -126,11 +135,28 @@ pub fn build_prompt_request(
             }));
         }
     }
+    for res in &media.resource_links {
+        let mut obj = json!({
+            "type": "resource_link",
+            "uri": res.uri,
+            "name": res.name
+        });
+        if let Some(ref mime) = res.mime_type {
+            obj["mimeType"] = json!(mime);
+        }
+        blocks.push(obj);
+    }
     for (uri, name) in extra_resource_links {
         blocks.push(json!({
             "type": "resource_link",
             "uri": uri,
             "name": name
+        }));
+    }
+    if blocks.is_empty() {
+        blocks.push(json!({
+            "type": "text",
+            "text": text
         }));
     }
     json!({
@@ -323,11 +349,11 @@ impl ReplayAccumulator {
         }
     }
 
-    pub fn push_user_message(&mut self, text: String) {
-        if text.is_empty() {
+    pub fn push_user_message(&mut self, text: String, attachments: Vec<HistoryAttachment>) {
+        if text.is_empty() && attachments.is_empty() {
             return;
         }
-        self.items.push(HistoryItem::User { text });
+        self.items.push(HistoryItem::User { text, attachments });
     }
 
     pub fn ingest_replay_update(&mut self, params: &Value) {
@@ -354,10 +380,13 @@ impl ReplayAccumulator {
                     if delta.is_empty() {
                         return;
                     }
-                    if let Some(HistoryItem::User { text }) = self.items.last_mut() {
+                    if let Some(HistoryItem::User { text, .. }) = self.items.last_mut() {
                         text.push_str(&delta);
                     } else {
-                        self.items.push(HistoryItem::User { text: delta });
+                        self.items.push(HistoryItem::User {
+                            text: delta,
+                            attachments: Vec::new(),
+                        });
                     }
                 }
             }
@@ -1786,7 +1815,8 @@ Installed plugins:
         assert_eq!(
             items[0],
             HistoryItem::User {
-                text: "crie uma pasta chamada teste".to_string()
+                text: "crie uma pasta chamada teste".to_string(),
+                attachments: Vec::new(),
             }
         );
         assert_eq!(
@@ -1976,5 +2006,52 @@ Installed plugins:
         assert_eq!(fork_req["method"], "session/fork");
         assert_eq!(fork_req["params"]["sessionId"], "conv-123");
         assert_eq!(fork_req["params"]["cwd"], "C:\\repo");
+    }
+
+    #[test]
+    fn builds_prompt_request_with_image_and_media_resource_blocks() {
+        let resolved = ResolvedMediaAttachments {
+            image_blocks: vec![crate::media::AcpImageBlock {
+                data: "iVBORw0KGgo=".to_string(),
+                mime_type: "image/png".to_string(),
+            }],
+            resource_links: vec![crate::media::AcpResourceLinkBlock {
+                uri: "file:///C:/Users/Daniel/Downloads/spec.pdf".to_string(),
+                name: "spec.pdf".to_string(),
+                mime_type: Some("application/pdf".to_string()),
+            }],
+            history_attachments: Vec::new(),
+        };
+
+        let req = build_prompt_request(12, "s-media", "", &[], &[], &[], &resolved);
+        let blocks = req["params"]["prompt"].as_array().expect("prompt array");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["mimeType"], "image/png");
+        assert_eq!(blocks[0]["data"], "iVBORw0KGgo=");
+        assert_eq!(blocks[1]["type"], "resource_link");
+        assert_eq!(blocks[1]["name"], "spec.pdf");
+        assert_eq!(blocks[1]["mimeType"], "application/pdf");
+
+        let mut acc = ReplayAccumulator::new();
+        acc.push_user_message(
+            "".to_string(),
+            vec![HistoryAttachment {
+                kind: crate::core::MediaAttachmentKind::Image,
+                name: "clipboard.png".to_string(),
+                mime_type: "image/png".to_string(),
+                path: None,
+            }],
+        );
+        let items = acc.snapshot();
+        assert_eq!(items.len(), 1);
+        match &items[0] {
+            HistoryItem::User { text, attachments } => {
+                assert!(text.is_empty());
+                assert_eq!(attachments.len(), 1);
+                assert_eq!(attachments[0].name, "clipboard.png");
+            }
+            other => panic!("expected User item, got {other:?}"),
+        }
     }
 }

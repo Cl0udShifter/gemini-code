@@ -50,12 +50,13 @@ type AcpChild = Child;
 use crate::core::{
     builtin_slash_commands, derive_session_title, merge_slash_commands, now_unix_ms,
     AvailableCommandsEvent, BtwResponse, CoreEvent, EffortLevel, ExecutionMode, HistoryItem,
-    PermissionDecision, PromptMention, SessionContextStatus, SessionErrorEvent,
-    SessionFilesChangedEvent, SessionHistoryEvent, SessionState, SessionStatus,
+    PermissionDecision, PromptMediaAttachment, PromptMention, SessionContextStatus,
+    SessionErrorEvent, SessionFilesChangedEvent, SessionHistoryEvent, SessionState, SessionStatus,
     SessionTitleUpdatedEvent, SlashCommandInfo, StderrLineEvent, TokenUsage, TurnCompleteEvent,
     TurnCompleteStatus, UsageUpdateEvent,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::media;
 use crate::mentions;
 use crate::storage::AppStore;
 
@@ -521,7 +522,7 @@ impl SessionManager {
         let history_items = active.snapshot_history().await;
         let auto_title = extract_session_title_from_response(&sess_res).or_else(|| {
             history_items.iter().find_map(|item| match item {
-                HistoryItem::User { text } => derive_session_title(text),
+                HistoryItem::User { text, .. } => derive_session_title(text),
                 _ => None,
             })
         });
@@ -570,26 +571,42 @@ impl SessionManager {
         text: String,
         attachments: Vec<String>,
         mentions: Vec<PromptMention>,
+        media: Vec<PromptMediaAttachment>,
     ) -> Result<(), AppError> {
-        if text.trim().is_empty() && attachments.is_empty() && mentions.is_empty() {
+        if text.trim().is_empty()
+            && attachments.is_empty()
+            && mentions.is_empty()
+            && media.is_empty()
+        {
             return Err(AppError::new(
                 ErrorCode::InvalidInput,
                 "Prompt text cannot be empty",
             ));
         }
 
+        let mut resolved_media = media::resolve_prompt_media(&attachments, &media)?;
+
         let session = self.get_session(session_id).await?;
-        session.history.lock().await.push_user_message(text.clone());
+        session.history.lock().await.push_user_message(
+            text.clone(),
+            std::mem::take(&mut resolved_media.history_attachments),
+        );
 
         let ws_path = session.state.read().await.workspace_path.clone();
-        let title_candidate = derive_session_title(&text).or_else(|| {
-            attachments.first().and_then(|p| {
-                Path::new(p)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .and_then(derive_session_title)
+        let title_candidate = derive_session_title(&text)
+            .or_else(|| {
+                media
+                    .first()
+                    .and_then(|m| derive_session_title(&m.name))
             })
-        });
+            .or_else(|| {
+                attachments.first().and_then(|p| {
+                    Path::new(p)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(derive_session_title)
+                })
+            });
         if let Some(candidate) = title_candidate {
             let ws_id = self.store.find_workspace_id_by_path(&ws_path).ok().flatten();
             self.maybe_assign_auto_title(
@@ -619,6 +636,7 @@ impl SessionManager {
             &attachments,
             &resolved_mentions.context_blocks,
             &resolved_mentions.resource_links,
+            &resolved_media,
         );
         let sink = Arc::clone(&self.sink);
         let store = Arc::clone(&self.store);
@@ -994,7 +1012,7 @@ impl SessionManager {
         let mut recent_lines = Vec::new();
         for item in history.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
             match item {
-                HistoryItem::User { text } => recent_lines.push(format!("User: {text}")),
+                HistoryItem::User { text, .. } => recent_lines.push(format!("User: {text}")),
                 HistoryItem::Assistant { text } => recent_lines.push(format!("Assistant: {text}")),
                 _ => {}
             }
@@ -1051,6 +1069,7 @@ impl SessionManager {
         }
 
         let prompt_id = worker.alloc_id();
+        let empty_media = media::ResolvedMediaAttachments::default();
         let prompt_req = build_prompt_request(
             prompt_id,
             &ephemeral_sid,
@@ -1058,6 +1077,7 @@ impl SessionManager {
             &[],
             &context_blocks,
             &[],
+            &empty_media,
         );
         let prompt_res = worker.call_rpc(prompt_req, Duration::from_secs(120)).await;
         worker.ephemeral_buffers.lock().await.remove(&ephemeral_sid);
@@ -1104,7 +1124,7 @@ impl SessionManager {
             Some(extra) => format!("/compact {extra}"),
             None => "/compact".to_string(),
         };
-        self.send_prompt(session_id, prompt, vec![], vec![]).await?;
+        self.send_prompt(session_id, prompt, vec![], vec![], vec![]).await?;
         {
             let mut m = session.context.write().await;
             m.compaction_count = m.compaction_count.saturating_add(1);
@@ -1445,13 +1465,13 @@ mod tests {
         assert_eq!(err.to_payload().code, ErrorCode::WorkspaceNotFound);
 
         let err = mgr
-            .send_prompt("missing-session", "hello".to_string(), vec![], vec![])
+            .send_prompt("missing-session", "hello".to_string(), vec![], vec![], vec![])
             .await
             .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::SessionNotFound);
 
         let err = mgr
-            .send_prompt("missing-session", "   ".to_string(), vec![], vec![])
+            .send_prompt("missing-session", "   ".to_string(), vec![], vec![], vec![])
             .await
             .unwrap_err();
         assert_eq!(err.to_payload().code, ErrorCode::InvalidInput);

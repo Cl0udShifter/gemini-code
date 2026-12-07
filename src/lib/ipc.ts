@@ -14,6 +14,7 @@ import {
   previewGetPreference,
   previewGetSessionChangedFiles,
   previewGetSessionHistory,
+  previewInspectMediaAttachment,
   previewListActiveSessions,
   previewListAgents,
   previewListMcpServers,
@@ -463,8 +464,33 @@ export interface SessionErrorEvent {
   error: ErrorPayload;
 }
 
+export type MediaAttachmentKind = "image" | "resource";
+
+export interface PromptMediaAttachment {
+  name: string;
+  mimeType?: string | null;
+  path?: string | null;
+  dataBase64?: string | null;
+}
+
+export interface InspectedMediaAttachment {
+  kind: MediaAttachmentKind;
+  name: string;
+  path: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewBase64: string | null;
+}
+
+export interface HistoryAttachment {
+  kind: MediaAttachmentKind;
+  name: string;
+  mimeType: string;
+  path: string | null;
+}
+
 export type HistoryItem =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; attachments?: HistoryAttachment[] }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; tool: ToolCallState };
@@ -582,6 +608,7 @@ export async function sendPrompt(input: {
   text: string;
   attachments?: string[];
   mentions?: PromptMention[];
+  media?: PromptMediaAttachment[];
 }): Promise<void> {
   if (!isTauriRuntime()) return previewSendPrompt(input);
   return invoke<void>("send_prompt", {
@@ -589,6 +616,7 @@ export async function sendPrompt(input: {
     text: input.text,
     attachments: input.attachments ?? null,
     mentions: input.mentions ?? null,
+    media: input.media ?? null,
   });
 }
 
@@ -1025,6 +1053,13 @@ export async function askBtw(input: {
     sessionId: input.sessionId,
     question: input.question,
   });
+}
+
+export async function inspectMediaAttachment(
+  path: string
+): Promise<InspectedMediaAttachment> {
+  if (!isTauriRuntime()) return previewInspectMediaAttachment(path);
+  return invoke<InspectedMediaAttachment>("inspect_media_attachment", { path });
 }
 
 export async function subscribeCoreEvents(

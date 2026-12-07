@@ -7,6 +7,7 @@ import type {
   EffortLevel,
   ExecutionMode,
   HistoryItem,
+  InspectedMediaAttachment,
   McpServerInfo,
   MentionCandidate,
   MentionKind,
@@ -16,6 +17,7 @@ import type {
   PermissionDecision,
   PermissionRequest,
   PluginInfo,
+  PromptMediaAttachment,
   PromptMention,
   SessionContextStatus,
   SessionErrorEvent,
@@ -490,6 +492,7 @@ export async function previewSendPrompt(input: {
   text: string;
   attachments?: string[];
   mentions?: PromptMention[];
+  media?: PromptMediaAttachment[];
 }): Promise<void> {
   const current = previewSessionsById.get(input.sessionId) ?? activeSession;
   if (!current || current.sessionId !== input.sessionId) {
@@ -1154,5 +1157,42 @@ export async function previewAskBtw(
     answer: `Preview /btw answer for: "${clean}"`,
     durationMs: 120,
     usage: null,
+  };
+}
+
+export async function previewInspectMediaAttachment(
+  path: string
+): Promise<InspectedMediaAttachment> {
+  const clean = path.trim();
+  if (!clean) {
+    throw { code: "INVALID_INPUT", message: "Attachment path cannot be empty", details: null };
+  }
+  const name = clean.split(/[\\/]/).pop() ?? "attachment";
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const isImage = ["png", "jpg", "jpeg", "webp", "gif"].includes(ext);
+  const mimeType =
+    ext === "png"
+      ? "image/png"
+      : ext === "jpg" || ext === "jpeg"
+        ? "image/jpeg"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "gif"
+            ? "image/gif"
+            : ext === "pdf"
+              ? "application/pdf"
+              : ext === "md"
+                ? "text/markdown"
+                : "application/octet-stream";
+
+  return {
+    kind: isImage ? "image" : "resource",
+    name,
+    path: clean,
+    mimeType,
+    sizeBytes: isImage ? 4096 : 2048,
+    previewBase64: isImage
+      ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+      : null,
   };
 }

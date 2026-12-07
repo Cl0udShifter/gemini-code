@@ -555,10 +555,50 @@ pub struct SessionErrorEvent {
     pub error: ErrorPayload,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaAttachmentKind {
+    Image,
+    Resource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptMediaAttachment {
+    pub name: String,
+    pub mime_type: Option<String>,
+    pub path: Option<String>,
+    pub data_base64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectedMediaAttachment {
+    pub kind: MediaAttachmentKind,
+    pub name: String,
+    pub path: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub preview_base64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryAttachment {
+    pub kind: MediaAttachmentKind,
+    pub name: String,
+    pub mime_type: String,
+    pub path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HistoryItem {
-    User { text: String },
+    User {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<HistoryAttachment>,
+    },
     Assistant { text: String },
     Thinking { text: String },
     Tool { tool: ToolCallState },
