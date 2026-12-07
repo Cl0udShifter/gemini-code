@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  ElicitationAction,
   ErrorPayload,
   FileDiff,
   PermissionDecision,
@@ -12,6 +13,7 @@ import type { TranscriptEntry } from "../state/transcript";
 import { describeError } from "../lib/errors";
 import { copyToClipboard, isTauriRuntime, pickFolderDialog } from "../lib/desktop";
 import { DiffViewer } from "./DiffViewer";
+import { ElicitationCard } from "./ElicitationCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { MENTION_KIND_META } from "../lib/mentions";
 
@@ -28,6 +30,11 @@ interface TranscriptViewProps {
   onRenameSession: (conversationId: string, title: string) => void;
   onRestartSession: () => void;
   onRespondPermission: (requestId: string, decision: PermissionDecision) => void;
+  onRespondElicitation: (
+    requestId: string,
+    action: ElicitationAction,
+    content?: Record<string, unknown> | null
+  ) => void;
   onOpenStderr: () => void;
   onDismissGlobalError: () => void;
   onOpenDiffInPane?: (diff: FileDiff) => void;
@@ -374,6 +381,7 @@ export function TranscriptView({
   onRenameSession,
   onRestartSession,
   onRespondPermission,
+  onRespondElicitation,
   onOpenStderr,
   onDismissGlobalError,
   onOpenDiffInPane,
@@ -1072,6 +1080,21 @@ export function TranscriptView({
                       </div>
                     </div>
                   </section>
+                );
+              }
+
+              if (entry.kind === "elicitation") {
+                return (
+                  <ElicitationCard
+                    key={entry.id}
+                    request={entry.request}
+                    action={entry.action}
+                    answers={entry.answers}
+                    submitting={entry.submitting}
+                    onRespond={(action, content) =>
+                      onRespondElicitation(entry.request.requestId, action, content)
+                    }
+                  />
                 );
               }
 

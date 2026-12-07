@@ -13,6 +13,7 @@ import {
   getModelUsageOverview,
   getNotificationPreferences,
   getPaneLayout,
+  getPendingElicitations,
   getSessionChangedFiles,
   getSessionContext,
   getSessionHistory,
@@ -25,6 +26,7 @@ import {
   PREF_KEYS,
   removeWorkspace,
   renameSession,
+  respondElicitation,
   respondPermission,
   savePaneLayout,
   sendPrompt,
@@ -39,6 +41,7 @@ import {
   type ContextAlertLevel,
   type DiffViewMode,
   type EffortLevel,
+  type ElicitationAction,
   type ErrorPayload,
   type ExecutionMode,
   type FileDiff,
@@ -76,6 +79,7 @@ import {
 } from "./paneLayout";
 import {
   appendUserEntry,
+  applyElicitationRequest,
   applyPermissionRequest,
   applySessionError,
   applyTextDelta,
@@ -83,7 +87,9 @@ import {
   applyTurnComplete,
   findPendingPermission,
   hydrateHistoryItems,
+  resolveElicitationEntry,
   resolvePermissionEntry,
+  setElicitationSubmitting,
   setPermissionSubmitting,
   type TranscriptEntry,
 } from "./transcript";
@@ -271,6 +277,16 @@ export function useAppController() {
           if (activeSessionIdRef.current === session.sessionId && cmds.length > 0) {
             setSlashCommands(cmds);
           }
+        })
+        .catch(() => undefined);
+      void getPendingElicitations(session.sessionId)
+        .then((pending) => {
+          if (activeSessionIdRef.current !== session.sessionId || pending.length === 0) {
+            return;
+          }
+          setEntries((prev) =>
+            pending.reduce((acc, req) => applyElicitationRequest(acc, req), prev)
+          );
         })
         .catch(() => undefined);
     } else {
@@ -768,6 +784,19 @@ export function useAppController() {
           return;
         }
         setEntries((prev) => applyPermissionRequest(prev, req));
+      },
+      onElicitationRequest: (req) => {
+        if (!active) return;
+        updateSecondaryPaneEntries(req.sessionId, (prev) =>
+          applyElicitationRequest(prev, req)
+        );
+        if (
+          activeSessionIdRef.current &&
+          req.sessionId !== activeSessionIdRef.current
+        ) {
+          return;
+        }
+        setEntries((prev) => applyElicitationRequest(prev, req));
       },
       onUsageUpdate: (ev) => {
         if (!active) return;
@@ -1549,6 +1578,37 @@ export function useAppController() {
     [session]
   );
 
+  const handleRespondElicitation = useCallback(
+    async (
+      requestId: string,
+      action: ElicitationAction,
+      content?: Record<string, unknown> | null
+    ) => {
+      if (!session) return;
+      setEntries((prev) => setElicitationSubmitting(prev, requestId, true));
+      try {
+        await respondElicitation({
+          sessionId: session.sessionId,
+          requestId,
+          action,
+          content: action === "accept" ? (content ?? {}) : null,
+        });
+        setEntries((prev) =>
+          resolveElicitationEntry(
+            prev,
+            requestId,
+            action,
+            action === "accept" ? (content ?? {}) : null
+          )
+        );
+      } catch (err) {
+        setEntries((prev) => setElicitationSubmitting(prev, requestId, false));
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [session]
+  );
+
   const handleUpdateOptions = useCallback(
     async (patch: {
       model?: string;
@@ -2078,6 +2138,50 @@ export function useAppController() {
     [handleRespondPermission]
   );
 
+  const handleRespondElicitationInPane = useCallback(
+    async (
+      paneId: string,
+      requestId: string,
+      action: ElicitationAction,
+      content?: Record<string, unknown> | null
+    ) => {
+      if (paneId === paneLayoutRef.current.activePaneId) {
+        await handleRespondElicitation(requestId, action, content);
+        return;
+      }
+      const targetSess = paneSessionsRef.current[paneId];
+      if (!targetSess) return;
+      setPaneEntries((prev) => ({
+        ...prev,
+        [paneId]: setElicitationSubmitting(prev[paneId] ?? [], requestId, true),
+      }));
+      try {
+        await respondElicitation({
+          sessionId: targetSess.sessionId,
+          requestId,
+          action,
+          content: action === "accept" ? (content ?? {}) : null,
+        });
+        setPaneEntries((prev) => ({
+          ...prev,
+          [paneId]: resolveElicitationEntry(
+            prev[paneId] ?? [],
+            requestId,
+            action,
+            action === "accept" ? (content ?? {}) : null
+          ),
+        }));
+      } catch (err) {
+        setPaneEntries((prev) => ({
+          ...prev,
+          [paneId]: setElicitationSubmitting(prev[paneId] ?? [], requestId, false),
+        }));
+        setGlobalError(normalizeUnknownError(err));
+      }
+    },
+    [handleRespondElicitation]
+  );
+
   const handleRestartSessionInPane = useCallback(
     async (paneId: string) => {
       if (paneId === paneLayoutRef.current.activePaneId) {
@@ -2174,6 +2278,7 @@ export function useAppController() {
     handleSendPrompt,
     handleCancelTurn,
     handleRespondPermission,
+    handleRespondElicitation,
     handleUpdateOptions,
     handleCycleMode,
     handleCheckUpdate,
@@ -2197,6 +2302,7 @@ export function useAppController() {
     handleSendPromptInPane,
     handleCancelTurnInPane,
     handleRespondPermissionInPane,
+    handleRespondElicitationInPane,
     handleRestartSessionInPane,
     loadUsageOverview,
     clearStderr,

@@ -1,4 +1,6 @@
 import type {
+  ElicitationAction,
+  ElicitationRequest,
   ErrorPayload,
   HistoryItem,
   PermissionDecision,
@@ -47,6 +49,14 @@ export type TranscriptEntry =
       id: string;
       request: PermissionRequest;
       decision: PermissionDecision | null;
+      submitting: boolean;
+    }
+  | {
+      kind: "elicitation";
+      id: string;
+      request: ElicitationRequest;
+      action: ElicitationAction | null;
+      answers: Record<string, unknown> | null;
       submitting: boolean;
     }
   | {
@@ -285,6 +295,65 @@ export function findPendingPermission(
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
     if (entry.kind === "permission" && entry.decision === null) {
+      return entry.request;
+    }
+  }
+  return null;
+}
+
+export function applyElicitationRequest(
+  entries: TranscriptEntry[],
+  request: ElicitationRequest
+): TranscriptEntry[] {
+  const exists = entries.some(
+    (entry) =>
+      entry.kind === "elicitation" && entry.request.requestId === request.requestId
+  );
+  if (exists) return entries;
+  return [
+    ...entries,
+    {
+      kind: "elicitation",
+      id: nextId("ask"),
+      request,
+      action: null,
+      answers: null,
+      submitting: false,
+    },
+  ];
+}
+
+export function setElicitationSubmitting(
+  entries: TranscriptEntry[],
+  requestId: string,
+  submitting: boolean
+): TranscriptEntry[] {
+  return entries.map((entry) =>
+    entry.kind === "elicitation" && entry.request.requestId === requestId
+      ? { ...entry, submitting }
+      : entry
+  );
+}
+
+export function resolveElicitationEntry(
+  entries: TranscriptEntry[],
+  requestId: string,
+  action: ElicitationAction,
+  answers: Record<string, unknown> | null
+): TranscriptEntry[] {
+  return entries.map((entry) =>
+    entry.kind === "elicitation" && entry.request.requestId === requestId
+      ? { ...entry, action, answers, submitting: false }
+      : entry
+  );
+}
+
+export function findPendingElicitation(
+  entries: TranscriptEntry[]
+): ElicitationRequest | null {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind === "elicitation" && entry.action === null) {
       return entry.request;
     }
   }

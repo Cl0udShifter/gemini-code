@@ -6,6 +6,7 @@ import {
 } from "react";
 import type {
   DiffViewMode,
+  ElicitationAction,
   ErrorPayload,
   FileDiff,
   MultiPaneLayout,
@@ -20,7 +21,11 @@ import type {
   SlashCommandInfo,
   Workspace,
 } from "../lib/ipc";
-import { findPendingPermission, type TranscriptEntry } from "../state/transcript";
+import {
+  findPendingElicitation,
+  findPendingPermission,
+  type TranscriptEntry,
+} from "../state/transcript";
 import type { BtwCardState, ComposerDraftInsert } from "../state/useAppController";
 import type { ComposerMediaItem } from "../lib/media";
 import { presetCols, presetRows, resizeSplitRatio } from "../state/paneLayout";
@@ -63,6 +68,12 @@ interface MultiPaneGridProps {
     paneId: string,
     requestId: string,
     decision: PermissionDecision
+  ) => void;
+  onRespondElicitationInPane: (
+    paneId: string,
+    requestId: string,
+    action: ElicitationAction,
+    content?: Record<string, unknown> | null
   ) => void;
   onSendPromptInPane: (
     paneId: string,
@@ -116,6 +127,7 @@ export function MultiPaneGrid({
   onRenameSession,
   onRestartSessionInPane,
   onRespondPermissionInPane,
+  onRespondElicitationInPane,
   onSendPromptInPane,
   onCancelTurnInPane,
   onCompactSession,
@@ -365,6 +377,9 @@ export function MultiPaneGrid({
               onRespondPermission={(reqId, decision) =>
                 onRespondPermissionInPane(pane.id, reqId, decision)
               }
+              onRespondElicitation={(reqId, action, content) =>
+                onRespondElicitationInPane(pane.id, reqId, action, content)
+              }
               onOpenStderr={onOpenStderr}
               onDismissGlobalError={onDismissGlobalError}
               onOpenDiffInPane={onOpenDiffInPane}
@@ -375,6 +390,7 @@ export function MultiPaneGrid({
               workspacePath={paneWorkspace?.path ?? paneSession?.workspacePath ?? null}
               disabled={!paneWorkspace || (isActive && startingSession)}
               hasPendingPermission={Boolean(findPendingPermission(paneEntryList))}
+              hasPendingElicitation={Boolean(findPendingElicitation(paneEntryList))}
               draftInsert={isActive ? composerInsert : null}
               incomingMediaDrop={
                 paneDroppedFiles[pane.id] ?? (isActive ? nativeDroppedMedia : null)

@@ -47,6 +47,7 @@ interface ComposerBarProps {
   workspacePath?: string | null;
   disabled: boolean;
   hasPendingPermission: boolean;
+  hasPendingElicitation?: boolean;
   draftInsert: ComposerDraftInsert | null;
   incomingMediaDrop?: IncomingMediaDrop | null;
   contextStatus: SessionContextStatus | null;
@@ -84,6 +85,7 @@ export function ComposerBar({
   workspacePath = null,
   disabled,
   hasPendingPermission,
+  hasPendingElicitation = false,
   draftInsert,
   incomingMediaDrop = null,
   contextStatus,
@@ -555,9 +557,11 @@ export function ComposerBar({
     ? "Selecione um workspace para comecar..."
     : hasPendingPermission
       ? "Responda a permissao acima (Y/N) ou escreva uma mensagem..."
-      : isRunning
-        ? "Enviar steering message para o turno ativo..."
-        : "Digite sua instrucao, / comandos, @ mencoes";
+      : hasPendingElicitation
+        ? "Responda a pergunta interativa acima ou escreva uma mensagem..."
+        : isRunning
+          ? "Enviar steering message para o turno ativo..."
+          : "Digite sua instrucao, / comandos, @ mencoes";
 
   return (
     <div

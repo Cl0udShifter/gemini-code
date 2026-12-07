@@ -497,6 +497,14 @@ export function App() {
                 onRespondPermissionInPane={(paneId, reqId, decision) =>
                   void ctrl.handleRespondPermissionInPane(paneId, reqId, decision)
                 }
+                onRespondElicitationInPane={(paneId, reqId, action, content) =>
+                  void ctrl.handleRespondElicitationInPane(
+                    paneId,
+                    reqId,
+                    action,
+                    content
+                  )
+                }
                 onSendPromptInPane={ctrl.handleSendPromptInPane}
                 onCancelTurnInPane={(paneId) => void ctrl.handleCancelTurnInPane(paneId)}
                 onCompactSession={() => void ctrl.handleCompactSession()}
