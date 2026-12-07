@@ -130,13 +130,18 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
 
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith("revise", [], [
-      {
-        kind: "rule",
-        target: "C:\\workspace\\gemini-code\\AGENTS.md",
-        label: "AGENTS.md",
-      },
-    ]);
+    expect(onSend).toHaveBeenCalledWith(
+      "revise",
+      [],
+      [
+        {
+          kind: "rule",
+          target: "C:\\workspace\\gemini-code\\AGENTS.md",
+          label: "AGENTS.md",
+        },
+      ],
+      []
+    );
   });
 
   it("dismisses popover on Escape and removes chip + token on chip x click", async () => {
@@ -317,7 +322,7 @@ describe("ComposerBar @ mentions autocomplete", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       );
     });
-    expect(onSend).toHaveBeenCalledWith("/diff", [], []);
+    expect(onSend).toHaveBeenCalledWith("/diff", [], [], []);
 
     // Type "/bt" -> filters to "/btw" (has argumentHint), Enter fills "/btw " instead of sending
     await act(async () => {
@@ -330,5 +335,78 @@ describe("ComposerBar @ mentions autocomplete", () => {
     });
     expect(textarea.value).toBe("/btw ");
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports Ctrl+V image paste with 40x40 thumbnail card, size validation error, and media submission", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(
+        <ComposerBar
+          session={SAMPLE_SESSION}
+          workspacePath={"C:\\workspace\\gemini-code"}
+          disabled={false}
+          hasPendingPermission={false}
+          draftInsert={null}
+          contextStatus={null}
+          showContextAlert={false}
+          compacting={false}
+          onCompactNow={vi.fn()}
+          onDismissContextAlert={vi.fn()}
+          onSend={onSend}
+          onCancel={vi.fn()}
+        />
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    const pngFile = new File(["fake-png-bytes"], "screenshot.png", {
+      type: "image/png",
+    });
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: { files: [pngFile], items: [] },
+    });
+
+    await act(async () => {
+      textarea.dispatchEvent(pasteEvent);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const mediaStrip = container.querySelector('[data-media-strip="true"]');
+    expect(mediaStrip).toBeTruthy();
+    expect(mediaStrip!.querySelector("img")).toBeTruthy();
+    expect(mediaStrip!.textContent).toContain("screenshot.png");
+
+    // Submit with media only (empty text)
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const [, , , sentMedia] = onSend.mock.calls[0];
+    expect(sentMedia).toHaveLength(1);
+    expect(sentMedia[0].name).toBe("screenshot.png");
+    expect(sentMedia[0].kind).toBe("image");
+    expect(sentMedia[0].dataBase64).toBeTruthy();
+
+    // Oversized pasted image (>10 MB) triggers inline error alert
+    const hugePng = new File(["x"], "huge.png", { type: "image/png" });
+    Object.defineProperty(hugePng, "size", { value: 11 * 1024 * 1024 });
+    const hugePaste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(hugePaste, "clipboardData", {
+      value: { files: [hugePng], items: [] },
+    });
+
+    await act(async () => {
+      textarea.dispatchEvent(hugePaste);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).toBeTruthy();
+    expect(alert!.textContent).toContain("10 MB");
   });
 });

@@ -434,6 +434,23 @@ export function TranscriptView({
     }
   };
 
+  const [lightboxImage, setLightboxImage] = useState<{
+    name: string;
+    src: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [lightboxImage]);
+
   return (
     <div
       ref={scrollRef}
@@ -691,6 +708,112 @@ export function TranscriptView({
                         <div className="text-[14px] whitespace-pre-wrap break-words">
                           {entry.text}
                         </div>
+                        {entry.media && entry.media.length > 0 ? (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {entry.media.map((item, idx) => {
+                              if (item.kind === "image" && item.previewUrl) {
+                                return (
+                                  <button
+                                    key={`media-${idx}-${item.name}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        name: item.name,
+                                        src: item.previewUrl!,
+                                      })
+                                    }
+                                    title={`Ampliar ${item.name}`}
+                                    className="group inline-flex items-center gap-2 pr-2.5 rounded-[3px] overflow-hidden cursor-pointer text-left"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      border: "1px solid var(--border-default)",
+                                      color: "var(--fg-secondary)",
+                                      fontFamily: "var(--font-tui)",
+                                    }}
+                                  >
+                                    <img
+                                      src={item.previewUrl}
+                                      alt={item.name}
+                                      className="w-[48px] h-[48px] object-cover shrink-0"
+                                      style={{
+                                        borderRight: "1px solid var(--border-subtle)",
+                                      }}
+                                    />
+                                    <div className="min-w-0 py-1">
+                                      <div className="text-[11.5px] truncate max-w-[180px]">
+                                        {item.name}
+                                      </div>
+                                      <div
+                                        className="text-[10.5px]"
+                                        style={{ color: "var(--fg-subtle)" }}
+                                      >
+                                        {item.mimeType}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              }
+
+                              const clickablePath = Boolean(item.path && onOpenFile);
+                              const badgeLabel = item.kind === "image" ? "IMG" : "FILE";
+                              const badgeColor =
+                                item.kind === "image"
+                                  ? "var(--status-info)"
+                                  : "var(--fg-secondary)";
+
+                              if (clickablePath && item.path) {
+                                return (
+                                  <button
+                                    key={`media-${idx}-${item.name}`}
+                                    type="button"
+                                    onClick={() => onOpenFile?.(item.path!)}
+                                    title={item.path}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px] cursor-pointer hover:bg-[#2E2A28]"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      border: "1px solid var(--border-default)",
+                                      color: "var(--fg-secondary)",
+                                      fontFamily: "var(--font-tui)",
+                                    }}
+                                  >
+                                    <span
+                                      className="text-[10px] font-semibold tracking-[0.04em]"
+                                      style={{ color: badgeColor }}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                    <span className="truncate max-w-[220px]">
+                                      {item.name}
+                                    </span>
+                                  </button>
+                                );
+                              }
+
+                              return (
+                                <span
+                                  key={`media-${idx}-${item.name}`}
+                                  title={item.path ?? item.mimeType}
+                                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] text-[11.5px]"
+                                  style={{
+                                    backgroundColor: "var(--bg-elevated)",
+                                    border: "1px solid var(--border-default)",
+                                    color: "var(--fg-muted)",
+                                  }}
+                                >
+                                  <span
+                                    className="text-[10px] font-semibold tracking-[0.04em]"
+                                    style={{ color: badgeColor }}
+                                  >
+                                    {badgeLabel}
+                                  </span>
+                                  <span className="truncate max-w-[220px]">
+                                    {item.name}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                         {entry.attachments.length > 0 ||
                         (entry.mentions && entry.mentions.length > 0) ? (
                           <div className="flex flex-wrap gap-1.5">
@@ -1002,6 +1125,57 @@ export function TranscriptView({
           </div>
         )}
       </div>
+
+      {lightboxImage ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview de ${lightboxImage.name}`}
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-6"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.72)" }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-[90vw] max-h-[85vh] flex flex-col rounded-[4px] overflow-hidden"
+            style={{
+              backgroundColor: "var(--bg-composer-bar)",
+              border: "1px solid var(--border-strong)",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.52)",
+            }}
+          >
+            <div
+              className="px-3 py-2 flex items-center justify-between gap-4 text-[12px]"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderBottom: "1px solid var(--border-subtle)",
+              }}
+            >
+              <span
+                className="truncate font-medium"
+                style={{ color: "var(--fg-primary)" }}
+              >
+                {lightboxImage.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="tui-btn tui-btn-ghost !h-[22px] !px-2 !text-[11px]"
+                aria-label="Fechar preview de imagem"
+              >
+                [x] Esc
+              </button>
+            </div>
+            <div className="p-3 overflow-auto flex items-center justify-center">
+              <img
+                src={lightboxImage.src}
+                alt={lightboxImage.name}
+                className="max-w-[82vw] max-h-[72vh] object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

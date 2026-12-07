@@ -22,9 +22,10 @@ import type {
 } from "../lib/ipc";
 import { findPendingPermission, type TranscriptEntry } from "../state/transcript";
 import type { BtwCardState, ComposerDraftInsert } from "../state/useAppController";
+import type { ComposerMediaItem } from "../lib/media";
 import { presetCols, presetRows, resizeSplitRatio } from "../state/paneLayout";
 import { TranscriptView } from "./TranscriptView";
-import { ComposerBar } from "./ComposerBar";
+import { ComposerBar, type IncomingMediaDrop } from "./ComposerBar";
 import { AuxPaneView } from "./AuxPaneView";
 
 interface MultiPaneGridProps {
@@ -67,7 +68,8 @@ interface MultiPaneGridProps {
     paneId: string,
     text: string,
     attachments: string[],
-    mentions?: PromptMention[]
+    mentions?: PromptMention[],
+    media?: ComposerMediaItem[]
   ) => Promise<void>;
   onCancelTurnInPane: (paneId: string) => void;
   onCompactSession: () => void;
@@ -78,6 +80,8 @@ interface MultiPaneGridProps {
   onOpenFile: (filePath: string, line?: number | null) => void;
   onDropSession: (conversationId: string) => void;
   externalDragOver?: boolean;
+  nativeFileDragOver?: boolean;
+  nativeDroppedMedia?: IncomingMediaDrop | null;
 }
 
 export function MultiPaneGrid({
@@ -122,9 +126,15 @@ export function MultiPaneGrid({
   onOpenFile,
   onDropSession,
   externalDragOver = false,
+  nativeFileDragOver = false,
+  nativeDroppedMedia = null,
 }: MultiPaneGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [fileDragOverPaneId, setFileDragOverPaneId] = useState<string | null>(null);
+  const [paneDroppedFiles, setPaneDroppedFiles] = useState<
+    Record<string, IncomingMediaDrop>
+  >({});
   const cols = presetCols(layout.preset);
   const rows = presetRows(layout.preset);
   const isMulti = layout.panes.length > 1;
@@ -288,7 +298,58 @@ export function MultiPaneGrid({
         ) : null}
 
         {pane.content.kind === "chat" ? (
-          <>
+          <div
+            className="flex-1 flex flex-col min-w-0 min-h-0 relative"
+            onDragOver={(e) => {
+              const types = Array.from(e.dataTransfer.types);
+              if (types.includes("Files")) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "copy";
+                if (fileDragOverPaneId !== pane.id) {
+                  setFileDragOverPaneId(pane.id);
+                }
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setFileDragOverPaneId((curr) => (curr === pane.id ? null : curr));
+              }
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer.files ?? []);
+              if (files.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                setFileDragOverPaneId(null);
+                setPaneDroppedFiles((prev) => ({
+                  ...prev,
+                  [pane.id]: { id: Date.now(), files },
+                }));
+              }
+            }}
+          >
+            {fileDragOverPaneId === pane.id || (isActive && nativeFileDragOver) ? (
+              <div
+                data-media-drop-overlay="true"
+                className="pointer-events-none absolute inset-2 z-30 rounded-[3px] flex items-center justify-center"
+                style={{
+                  backgroundColor: "rgba(27, 25, 24, 0.76)",
+                  border: "1px dashed var(--accent-amber)",
+                }}
+              >
+                <span
+                  className="px-3 py-1.5 rounded-[2px] text-[12px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    border: "1px solid var(--accent-amber)",
+                    color: "var(--accent-amber)",
+                  }}
+                >
+                  Solte imagens ou arquivos para anexar ao prompt
+                </span>
+              </div>
+            ) : null}
             <TranscriptView
               workspace={paneWorkspace}
               session={paneSession}
@@ -315,6 +376,9 @@ export function MultiPaneGrid({
               disabled={!paneWorkspace || (isActive && startingSession)}
               hasPendingPermission={Boolean(findPendingPermission(paneEntryList))}
               draftInsert={isActive ? composerInsert : null}
+              incomingMediaDrop={
+                paneDroppedFiles[pane.id] ?? (isActive ? nativeDroppedMedia : null)
+              }
               contextStatus={isActive ? contextStatus : null}
               showContextAlert={isActive ? showContextAlert : false}
               compacting={isActive ? compacting : false}
@@ -323,12 +387,12 @@ export function MultiPaneGrid({
               onDismissBtw={onDismissBtw}
               onCompactNow={onCompactSession}
               onDismissContextAlert={onDismissContextAlert}
-              onSend={(text, attachments, mentions) =>
-                onSendPromptInPane(pane.id, text, attachments, mentions)
+              onSend={(text, attachments, mentions, media) =>
+                onSendPromptInPane(pane.id, text, attachments, mentions, media)
               }
               onCancel={() => onCancelTurnInPane(pane.id)}
             />
-          </>
+          </div>
         ) : (
           <AuxPaneView
             content={pane.content}

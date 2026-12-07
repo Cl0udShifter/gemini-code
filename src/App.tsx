@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionSummary } from "./lib/ipc";
+import { subscribeNativeFileDrop } from "./lib/desktop";
 import { useAppController } from "./state/useAppController";
 import { HealthGate } from "./components/HealthGate";
 import { Sidebar } from "./components/Sidebar";
 import { PaneLayoutBar } from "./components/PaneLayoutBar";
 import { MultiPaneGrid } from "./components/MultiPaneGrid";
+import type { IncomingMediaDrop } from "./components/ComposerBar";
 import { StderrDrawer } from "./components/StderrDrawer";
 import { Statusline } from "./components/Statusline";
 import { CommandPalette } from "./components/CommandPalette";
@@ -29,6 +31,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function App() {
   const ctrl = useAppController();
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [nativeFileDragOver, setNativeFileDragOver] = useState(false);
+  const [nativeDroppedMedia, setNativeDroppedMedia] =
+    useState<IncomingMediaDrop | null>(null);
   const [draggingSession, setDraggingSession] = useState<{
     conversationId: string;
     title: string;
@@ -44,6 +49,37 @@ export function App() {
     const rect = zone.getBoundingClientRect();
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   }, []);
+
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let active = true;
+    void subscribeNativeFileDrop({
+      onEnter: () => {
+        if (active) setNativeFileDragOver(true);
+      },
+      onLeave: () => {
+        if (active) setNativeFileDragOver(false);
+      },
+      onDrop: (paths) => {
+        if (!active) return;
+        setNativeFileDragOver(false);
+        if (paths.length > 0) {
+          ctrl.setActiveView("session");
+          setNativeDroppedMedia({ id: Date.now(), paths });
+        }
+      },
+    }).then((unlisten) => {
+      if (active) {
+        cleanup = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [ctrl]);
 
   const handleStartSessionDrag = useCallback(
     (summary: SessionSummary, startX: number, startY: number) => {
@@ -475,6 +511,8 @@ export function App() {
                 onOpenFile={ctrl.handleOpenFileInPane}
                 onDropSession={ctrl.handleDropSessionToPane}
                 externalDragOver={Boolean(draggingSession?.overDropZone)}
+                nativeFileDragOver={nativeFileDragOver}
+                nativeDroppedMedia={nativeDroppedMedia}
               />
 
               <StderrDrawer

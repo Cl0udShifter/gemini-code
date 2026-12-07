@@ -61,6 +61,11 @@ import {
 } from "../lib/ipc";
 import { checkForAppUpdate, installAvailableUpdate } from "../lib/desktop";
 import { normalizeUnknownError } from "../lib/errors";
+import {
+  toPromptMediaAttachment,
+  toTranscriptMediaItem,
+  type ComposerMediaItem,
+} from "../lib/media";
 import { parseFileLinkTarget } from "../lib/syntaxHighlight";
 import {
   applyLayoutPreset,
@@ -1376,10 +1381,18 @@ export function useAppController() {
     async (
       text: string,
       attachments: string[] = [],
-      mentions: PromptMention[] = []
+      mentions: PromptMention[] = [],
+      media: ComposerMediaItem[] = []
     ) => {
       const trimmed = text.trim();
-      if (!trimmed && attachments.length === 0 && mentions.length === 0) return;
+      if (
+        !trimmed &&
+        attachments.length === 0 &&
+        mentions.length === 0 &&
+        media.length === 0
+      ) {
+        return;
+      }
 
       if (trimmed === "/context" && attachments.length === 0 && mentions.length === 0) {
         setContextPopoverOpen(true);
@@ -1478,13 +1491,18 @@ export function useAppController() {
       if (!targetSession) return;
 
       setGlobalError(null);
-      setEntries((prev) => appendUserEntry(prev, trimmed, attachments, mentions));
+      const transcriptMedia = media.map(toTranscriptMediaItem);
+      const promptMedia = media.map(toPromptMediaAttachment);
+      setEntries((prev) =>
+        appendUserEntry(prev, trimmed, attachments, mentions, transcriptMedia)
+      );
       try {
         await sendPrompt({
           sessionId: targetSession.sessionId,
           text: trimmed,
           attachments: attachments.length > 0 ? attachments : undefined,
           mentions: mentions.length > 0 ? mentions : undefined,
+          media: promptMedia.length > 0 ? promptMedia : undefined,
         });
       } catch (err) {
         const normalized = normalizeUnknownError(err);
@@ -1961,19 +1979,35 @@ export function useAppController() {
       paneId: string,
       text: string,
       attachments: string[],
-      mentions: PromptMention[] = []
+      mentions: PromptMention[] = [],
+      media: ComposerMediaItem[] = []
     ) => {
       if (paneId === paneLayoutRef.current.activePaneId) {
-        await handleSendPrompt(text, attachments, mentions);
+        await handleSendPrompt(text, attachments, mentions, media);
         return;
       }
       const targetSess = paneSessionsRef.current[paneId];
       if (!targetSess) return;
       const clean = text.trim();
-      if (!clean && attachments.length === 0 && mentions.length === 0) return;
+      if (
+        !clean &&
+        attachments.length === 0 &&
+        mentions.length === 0 &&
+        media.length === 0
+      ) {
+        return;
+      }
+      const transcriptMedia = media.map(toTranscriptMediaItem);
+      const promptMedia = media.map(toPromptMediaAttachment);
       setPaneEntries((prev) => ({
         ...prev,
-        [paneId]: appendUserEntry(prev[paneId] ?? [], clean, attachments, mentions),
+        [paneId]: appendUserEntry(
+          prev[paneId] ?? [],
+          clean,
+          attachments,
+          mentions,
+          transcriptMedia
+        ),
       }));
       try {
         await sendPrompt({
@@ -1981,6 +2015,7 @@ export function useAppController() {
           text: clean,
           attachments: attachments.length > 0 ? attachments : undefined,
           mentions: mentions.length > 0 ? mentions : undefined,
+          media: promptMedia.length > 0 ? promptMedia : undefined,
         });
       } catch (err) {
         const normalized = normalizeUnknownError(err);

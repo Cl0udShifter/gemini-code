@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   formatNumber,
+  inspectMediaAttachment,
   searchMentions,
   type MentionCandidate,
   type MentionKind,
@@ -9,6 +18,14 @@ import {
   type SessionState,
   type SlashCommandInfo,
 } from "../lib/ipc";
+import {
+  formatMediaSize,
+  fromInspectedMedia,
+  MAX_MEDIA_ATTACHMENTS,
+  readBrowserFileAsMedia,
+  type ComposerMediaItem,
+} from "../lib/media";
+import { normalizeUnknownError } from "../lib/errors";
 import {
   findActiveMentionTrigger,
   MENTION_FILTER_TABS,
@@ -19,12 +36,19 @@ import type { BtwCardState, ComposerDraftInsert } from "../state/useAppControlle
 import { copyToClipboard, isTauriRuntime, pickAttachmentFilesDialog } from "../lib/desktop";
 import { MarkdownContent } from "./MarkdownContent";
 
+export interface IncomingMediaDrop {
+  id: number;
+  paths?: string[];
+  files?: File[];
+}
+
 interface ComposerBarProps {
   session: SessionState | null;
   workspacePath?: string | null;
   disabled: boolean;
   hasPendingPermission: boolean;
   draftInsert: ComposerDraftInsert | null;
+  incomingMediaDrop?: IncomingMediaDrop | null;
   contextStatus: SessionContextStatus | null;
   showContextAlert: boolean;
   compacting: boolean;
@@ -36,7 +60,8 @@ interface ComposerBarProps {
   onSend: (
     text: string,
     attachments: string[],
-    mentions: PromptMention[]
+    mentions: PromptMention[],
+    media?: ComposerMediaItem[]
   ) => Promise<void>;
   onCancel: () => void;
 }
@@ -60,6 +85,7 @@ export function ComposerBar({
   disabled,
   hasPendingPermission,
   draftInsert,
+  incomingMediaDrop = null,
   contextStatus,
   showContextAlert,
   compacting,
@@ -74,6 +100,9 @@ export function ComposerBar({
   const [text, setText] = useState("");
   const [caretPos, setCaretPos] = useState(0);
   const [attachments, setAttachments] = useState<string[]>([]);
+  const [mediaItems, setMediaItems] = useState<ComposerMediaItem[]>([]);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [inspectingMedia, setInspectingMedia] = useState(false);
   const [selectedMentions, setSelectedMentions] = useState<PromptMention[]>([]);
   const [sending, setSending] = useState(false);
   const [btwCopied, setBtwCopied] = useState(false);
@@ -89,9 +118,15 @@ export function ComposerBar({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastInsertIdRef = useRef<number | null>(null);
+  const lastDropIdRef = useRef<number | null>(null);
+  const mediaCountRef = useRef(0);
   const mentionReqSeqRef = useRef(0);
   const mentionOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const slashOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    mediaCountRef.current = mediaItems.length;
+  }, [mediaItems.length]);
 
   const effectiveWorkspace = workspacePath ?? session?.workspacePath ?? null;
 
@@ -253,10 +288,125 @@ export function ComposerBar({
     );
   };
 
+  const addLocalPaths = useCallback(async (paths: string[]) => {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleanPaths.length === 0) return;
+
+    setInspectingMedia(true);
+    const errors: string[] = [];
+    const added: ComposerMediaItem[] = [];
+    let remaining = Math.max(0, MAX_MEDIA_ATTACHMENTS - mediaCountRef.current);
+
+    if (remaining === 0) {
+      setMediaError(`Limite maximo de ${MAX_MEDIA_ATTACHMENTS} anexos por prompt atingido.`);
+      setInspectingMedia(false);
+      return;
+    }
+
+    for (const filePath of cleanPaths) {
+      if (remaining <= 0) {
+        errors.push(`Limite maximo de ${MAX_MEDIA_ATTACHMENTS} anexos por prompt.`);
+        break;
+      }
+      try {
+        const inspected = await inspectMediaAttachment(filePath);
+        added.push(fromInspectedMedia(inspected));
+        remaining -= 1;
+      } catch (err) {
+        const normalized = normalizeUnknownError(err);
+        errors.push(normalized.message);
+      }
+    }
+
+    if (added.length > 0) {
+      setMediaItems((prev) => {
+        const existingPaths = new Set(prev.map((m) => m.path).filter(Boolean));
+        const unique = added.filter((item) => !item.path || !existingPaths.has(item.path));
+        return [...prev, ...unique].slice(0, MAX_MEDIA_ATTACHMENTS);
+      });
+    }
+    setMediaError(errors.length > 0 ? errors[0] : null);
+    setInspectingMedia(false);
+  }, []);
+
+  const addBrowserFiles = useCallback(async (files: File[]) => {
+    if (files.length === 0) return;
+
+    setInspectingMedia(true);
+    const errors: string[] = [];
+    const added: ComposerMediaItem[] = [];
+    let remaining = Math.max(0, MAX_MEDIA_ATTACHMENTS - mediaCountRef.current);
+
+    if (remaining === 0) {
+      setMediaError(`Limite maximo de ${MAX_MEDIA_ATTACHMENTS} anexos por prompt atingido.`);
+      setInspectingMedia(false);
+      return;
+    }
+
+    for (const file of files) {
+      if (remaining <= 0) {
+        errors.push(`Limite maximo de ${MAX_MEDIA_ATTACHMENTS} anexos por prompt.`);
+        break;
+      }
+      try {
+        const item = await readBrowserFileAsMedia(file);
+        added.push(item);
+        remaining -= 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Falha ao processar arquivo.";
+        errors.push(msg);
+      }
+    }
+
+    if (added.length > 0) {
+      setMediaItems((prev) => [...prev, ...added].slice(0, MAX_MEDIA_ATTACHMENTS));
+    }
+    setMediaError(errors.length > 0 ? errors[0] : null);
+    setInspectingMedia(false);
+  }, []);
+
+  useEffect(() => {
+    if (!incomingMediaDrop || incomingMediaDrop.id === lastDropIdRef.current) return;
+    lastDropIdRef.current = incomingMediaDrop.id;
+    if (incomingMediaDrop.paths && incomingMediaDrop.paths.length > 0) {
+      void addLocalPaths(incomingMediaDrop.paths);
+    } else if (incomingMediaDrop.files && incomingMediaDrop.files.length > 0) {
+      void addBrowserFiles(incomingMediaDrop.files);
+    }
+  }, [addBrowserFiles, addLocalPaths, incomingMediaDrop]);
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const pastedFiles: File[] = [];
+    if (clipboard.files && clipboard.files.length > 0) {
+      for (const f of Array.from(clipboard.files)) {
+        pastedFiles.push(f);
+      }
+    } else if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+    }
+
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void addBrowserFiles(pastedFiles);
+    }
+  };
+
   const submit = async (overrideText?: string) => {
     const trimmed = (overrideText ?? text).trim();
     if (
-      (!trimmed && attachments.length === 0 && selectedMentions.length === 0) ||
+      (!trimmed &&
+        attachments.length === 0 &&
+        selectedMentions.length === 0 &&
+        mediaItems.length === 0) ||
       disabled ||
       sending
     ) {
@@ -266,17 +416,20 @@ export function ComposerBar({
     const toSend = trimmed;
     const filesToSend = overrideText !== undefined ? [] : [...attachments];
     const mentionsToSend = overrideText !== undefined ? [] : [...selectedMentions];
+    const mediaToSend = overrideText !== undefined ? [] : [...mediaItems];
     setText("");
     setCaretPos(0);
     if (overrideText === undefined) {
       setAttachments([]);
       setSelectedMentions([]);
+      setMediaItems([]);
+      setMediaError(null);
     }
     setMentionCandidates([]);
     setDismissedTriggerStart(null);
     setSlashDismissed(false);
     try {
-      await onSend(toSend, filesToSend, mentionsToSend);
+      await onSend(toSend, filesToSend, mentionsToSend, mediaToSend);
     } finally {
       setSending(false);
       textareaRef.current?.focus();
@@ -394,7 +547,7 @@ export function ComposerBar({
   const handleAttach = async () => {
     const picked = await pickAttachmentFilesDialog();
     if (picked.length > 0) {
-      setAttachments((prev) => Array.from(new Set([...prev, ...picked])));
+      await addLocalPaths(picked);
     }
   };
 
@@ -821,9 +974,97 @@ export function ComposerBar({
           </div>
         ) : null}
 
-        {/* Attached Files */}
-        {attachments.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5 mb-2">
+        {/* Inline Media Validation Error Strip */}
+        {mediaError ? (
+          <div
+            role="alert"
+            className="tui-reveal mb-2 px-3 py-1.5 rounded-[3px] flex items-center justify-between gap-2 text-[12px]"
+            style={{
+              backgroundColor: "#261A1A",
+              border: "1px solid #5C2E2E",
+              borderLeft: "3px solid var(--status-danger)",
+              color: "var(--fg-primary)",
+            }}
+          >
+            <span className="truncate">{mediaError}</span>
+            <button
+              type="button"
+              onClick={() => setMediaError(null)}
+              className="tui-btn tui-btn-ghost !h-[20px] !px-1.5 !text-[11px] shrink-0"
+              aria-label="Fechar aviso de midia"
+            >
+              [x]
+            </button>
+          </div>
+        ) : null}
+
+        {/* Attached Media Cards & Files */}
+        {mediaItems.length > 0 || attachments.length > 0 || inspectingMedia ? (
+          <div
+            data-media-strip="true"
+            className="flex flex-wrap items-center gap-2 mb-2"
+          >
+            {mediaItems.map((item) => (
+              <div
+                key={item.id}
+                data-media-card="true"
+                className="inline-flex items-center gap-2 rounded-[3px] overflow-hidden pr-2"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  border: "1px solid var(--border-default)",
+                  color: "var(--fg-secondary)",
+                }}
+              >
+                {item.kind === "image" && item.previewUrl ? (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.name}
+                    className="w-[40px] h-[40px] object-cover shrink-0"
+                    style={{ borderRight: "1px solid var(--border-subtle)" }}
+                  />
+                ) : (
+                  <span
+                    className="w-[40px] h-[40px] flex items-center justify-center text-[10px] font-semibold tracking-[0.04em] shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-composer-bar)",
+                      borderRight: "1px solid var(--border-subtle)",
+                      color:
+                        item.kind === "image"
+                          ? "var(--status-info)"
+                          : "var(--fg-muted)",
+                    }}
+                  >
+                    {item.kind === "image" ? "IMG" : "FILE"}
+                  </span>
+                )}
+                <div className="min-w-0 py-0.5">
+                  <div
+                    className="text-[11.5px] truncate max-w-[160px]"
+                    style={{ color: "var(--fg-primary)" }}
+                    title={item.path ?? item.name}
+                  >
+                    {item.name}
+                  </div>
+                  <div
+                    className="text-[10.5px]"
+                    style={{ color: "var(--fg-subtle)" }}
+                  >
+                    {formatMediaSize(item.sizeBytes)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMediaItems((prev) => prev.filter((m) => m.id !== item.id))
+                  }
+                  className="bg-transparent border-0 p-0 cursor-pointer text-[11px] hover:text-[#EB6F6F]"
+                  style={{ color: "var(--fg-muted)" }}
+                  aria-label={`Remover midia ${item.name}`}
+                >
+                  x
+                </button>
+              </div>
+            ))}
             {attachments.map((file) => (
               <span
                 key={file}
@@ -850,6 +1091,14 @@ export function ComposerBar({
                 </button>
               </span>
             ))}
+            {inspectingMedia ? (
+              <span
+                className="tui-pulse text-[11.5px]"
+                style={{ color: "var(--fg-muted)" }}
+              >
+                Processando anexo...
+              </span>
+            ) : null}
           </div>
         ) : null}
 
@@ -946,6 +1195,7 @@ export function ComposerBar({
                 setCaretPos(target.selectionStart ?? target.value.length);
               }}
               onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
               placeholder={selectedMentions.length > 0 ? "" : placeholder}
               aria-label="Prompt para o agy"
               className="tui-composer-input tui-scroll flex-1 min-w-[140px] bg-transparent border-0 outline-none text-[13.5px] leading-[1.55] p-0 m-0"
@@ -989,7 +1239,8 @@ export function ComposerBar({
                 sending ||
                 (!text.trim() &&
                   attachments.length === 0 &&
-                  selectedMentions.length === 0)
+                  selectedMentions.length === 0 &&
+                  mediaItems.length === 0)
               }
               className="tui-btn tui-btn-primary !h-[26px] !px-2.5 !text-[12px]"
             >

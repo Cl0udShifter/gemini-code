@@ -129,3 +129,32 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export async function subscribeNativeFileDrop(handlers: {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (paths: string[]) => void;
+}): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  try {
+    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+    const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+      const payload = event.payload;
+      if (payload.type === "enter" || payload.type === "over") {
+        handlers.onEnter?.();
+      } else if (payload.type === "leave") {
+        handlers.onLeave?.();
+      } else if (payload.type === "drop") {
+        handlers.onLeave?.();
+        if (payload.paths && payload.paths.length > 0) {
+          handlers.onDrop(payload.paths);
+        }
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => undefined;
+  }
+}

@@ -9,6 +9,7 @@ import type {
   ToolUpdateEvent,
   TurnCompleteEvent,
 } from "../lib/ipc";
+import type { TranscriptMediaItem } from "../lib/media";
 
 export type TranscriptEntry =
   | {
@@ -17,6 +18,7 @@ export type TranscriptEntry =
       text: string;
       attachments: string[];
       mentions?: PromptMention[];
+      media?: TranscriptMediaItem[];
       timestamp: number;
     }
   | {
@@ -76,7 +78,8 @@ export function appendUserEntry(
   entries: TranscriptEntry[],
   text: string,
   attachments: string[],
-  mentions?: PromptMention[]
+  mentions?: PromptMention[],
+  media?: TranscriptMediaItem[]
 ): TranscriptEntry[] {
   return [
     ...entries,
@@ -86,6 +89,7 @@ export function appendUserEntry(
       text,
       attachments,
       mentions: mentions && mentions.length > 0 ? mentions : undefined,
+      media: media && media.length > 0 ? media : undefined,
       timestamp: Date.now(),
     },
   ];
@@ -293,11 +297,22 @@ export function hydrateHistoryItems(items: HistoryItem[]): TranscriptEntry[] {
   const hydrated: TranscriptEntry[] = items.map((item, idx) => {
     const id = `hist-${idx}-${item.kind}`;
     if (item.kind === "user") {
+      const restoredMedia: TranscriptMediaItem[] | undefined =
+        item.attachments && item.attachments.length > 0
+          ? item.attachments.map((att) => ({
+              kind: att.kind,
+              name: att.name,
+              mimeType: att.mimeType,
+              path: att.path,
+              previewUrl: null,
+            }))
+          : undefined;
       return {
         kind: "user",
         id,
         text: item.text,
         attachments: [],
+        media: restoredMedia,
         timestamp: baseTs,
       };
     }
