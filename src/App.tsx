@@ -401,6 +401,7 @@ export function App() {
             <SettingsPanel
               health={ctrl.health}
               models={ctrl.models}
+              workspacePath={ctrl.activeWorkspace?.path ?? null}
               binaryOverride={ctrl.binaryOverride}
               checkingHealth={ctrl.checkingHealth}
               updateStatus={ctrl.updateStatus}

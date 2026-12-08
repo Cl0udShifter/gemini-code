@@ -272,6 +272,13 @@ export function CommandPalette({
         label: "Abrir Settings, CLI Settings e Updater",
         run: () => onSelectView("settings"),
       },
+      {
+        id: "action-permissions-sandbox",
+        group: "Acoes",
+        label: "Configurar Permissoes e Sandbox (Global / Workspace)",
+        detail: "toolPermission, sandbox e listas allow/ask/deny",
+        run: () => onSelectView("settings"),
+      },
     ];
 
     for (const mode of EXECUTION_MODES) {

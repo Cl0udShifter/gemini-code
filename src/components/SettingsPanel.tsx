@@ -8,10 +8,12 @@ import type {
 import { APP_VERSION, isTauriRuntime, pickBinaryDialog } from "../lib/desktop";
 import { CliSettingsSection } from "./CliSettingsSection";
 import { NotificationsSettingsSection } from "./NotificationsSettingsSection";
+import { PermissionSandboxSection } from "./PermissionSandboxSection";
 
 interface SettingsPanelProps {
   health: AgyHealthStatus | null;
   models: ModelOption[];
+  workspacePath?: string | null;
   binaryOverride: string;
   checkingHealth: boolean;
   updateStatus: UpdateStatus | null;
@@ -46,6 +48,7 @@ const SHORTCUTS = [
 export function SettingsPanel({
   health,
   models,
+  workspacePath = null,
   binaryOverride,
   checkingHealth,
   updateStatus,
@@ -259,6 +262,9 @@ export function SettingsPanel({
 
         {/* Section 4: CLI Settings (~/.gemini/antigravity-cli/settings.json) */}
         <CliSettingsSection models={models} />
+
+        {/* Section 5: Permissions & Sandbox (Global + Workspace) */}
+        <PermissionSandboxSection workspacePath={workspacePath} />
 
         {/* Section 4: Keyboard Shortcuts */}
         <section
