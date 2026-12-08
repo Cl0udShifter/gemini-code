@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod commands;
 pub mod core;
+pub mod customizations;
 pub mod error;
 pub mod media;
 pub mod mentions;
@@ -181,7 +182,9 @@ pub fn run() {
             commands::list_slash_commands,
             commands::fork_session,
             commands::ask_btw,
-            commands::inspect_media_attachment
+            commands::inspect_media_attachment,
+            commands::get_customizations_overview,
+            commands::read_customization_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

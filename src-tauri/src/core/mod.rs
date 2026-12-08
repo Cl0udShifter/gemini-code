@@ -1232,6 +1232,95 @@ pub struct ElicitationRequest {
     pub raw_schema: Value,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomizationScope {
+    Workspace,
+    Global,
+    Plugin,
+    Builtin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub scope: CustomizationScope,
+    pub source: String,
+    pub path: String,
+    pub relative_path: Option<String>,
+    pub size_bytes: u64,
+    pub has_scripts: bool,
+    pub has_references: bool,
+    pub has_examples: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleInfo {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub trigger: Option<String>,
+    pub globs: Vec<String>,
+    pub scope: CustomizationScope,
+    pub source: String,
+    pub path: String,
+    pub relative_path: Option<String>,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookHandlerInfo {
+    pub handler_type: String,
+    pub command: String,
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookEventGroup {
+    pub event: String,
+    pub matcher: Option<String>,
+    pub handlers: Vec<HookHandlerInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookInfo {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub scope: CustomizationScope,
+    pub source: String,
+    pub path: String,
+    pub relative_path: Option<String>,
+    pub events: Vec<HookEventGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomizationsOverview {
+    pub workspace_path: Option<String>,
+    pub skills: Vec<SkillInfo>,
+    pub rules: Vec<RuleInfo>,
+    pub hooks: Vec<HookInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomizationFileContent {
+    pub path: String,
+    pub name: String,
+    pub language: String,
+    pub size_bytes: u64,
+    pub truncated: bool,
+    pub content: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     SessionState(SessionState),

@@ -9,13 +9,15 @@ use crate::agy::session_manager::{
 };
 use crate::core::{
     now_unix_ms, AccountQuotaSnapshot, AgentOption, AgyHealthStatus, BtwResponse,
-    CliSettingsDocument, EffortLevel, ElicitationAction, ElicitationRequest, ExecutionMode,
-    HistoryItem, InspectedMediaAttachment, McpServerInfo, MentionCandidate, MentionKind,
-    ModelOption, ModelUsageOverview, MultiPaneLayout, NotificationPreferences, PermissionDecision,
-    PluginInfo, PromptMediaAttachment, PromptMention, SessionContextStatus,
-    SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo, TokenUsage,
-    Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch, WorkspaceRuleInfo,
+    CliSettingsDocument, CustomizationFileContent, CustomizationsOverview, EffortLevel,
+    ElicitationAction, ElicitationRequest, ExecutionMode, HistoryItem, InspectedMediaAttachment,
+    McpServerInfo, MentionCandidate, MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout,
+    NotificationPreferences, PermissionDecision, PluginInfo, PromptMediaAttachment, PromptMention,
+    SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo,
+    TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
+    WorkspaceRuleInfo,
 };
+use crate::customizations;
 use crate::error::{AppError, ErrorCode};
 use crate::media;
 use crate::mentions;
@@ -733,6 +735,21 @@ pub fn read_text_file(path: String) -> Result<String, AppError> {
 #[tauri::command]
 pub fn inspect_media_attachment(path: String) -> Result<InspectedMediaAttachment, AppError> {
     media::inspect_media_attachment(&path)
+}
+
+#[tauri::command]
+pub fn get_customizations_overview(
+    workspace_path: Option<String>,
+) -> Result<CustomizationsOverview, AppError> {
+    customizations::get_customizations_overview(workspace_path.as_deref())
+}
+
+#[tauri::command]
+pub fn read_customization_file(
+    path: String,
+    workspace_path: Option<String>,
+) -> Result<CustomizationFileContent, AppError> {
+    customizations::read_customization_file(&path, workspace_path.as_deref())
 }
 
 #[cfg(test)]

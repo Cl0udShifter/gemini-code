@@ -4,6 +4,8 @@ import type {
   AvailableCommandsEvent,
   BtwResponse,
   CliSettingsDocument,
+  CustomizationFileContent,
+  CustomizationsOverview,
   EffortLevel,
   ElicitationAction,
   ElicitationRequest,
@@ -1231,4 +1233,140 @@ export async function previewRespondElicitation(input: {
     activeSession = updated;
     emit("onSessionState", updated);
   }
+}
+
+export async function previewGetCustomizationsOverview(
+  workspacePath?: string | null
+): Promise<CustomizationsOverview> {
+  const ws = workspacePath?.trim() || "C:\\Users\\Daniel\\Desktop\\meus projetos\\Gemini-code";
+  return {
+    workspacePath: ws,
+    skills: [
+      {
+        id: `${ws}\\.agents\\skills\\release-check\\SKILL.md`,
+        name: "release-check",
+        description: "Verify build, clippy, and signed release notes before tagging.",
+        scope: "workspace",
+        source: "workspace",
+        path: `${ws}\\.agents\\skills\\release-check\\SKILL.md`,
+        relativePath: ".agents/skills/release-check/SKILL.md",
+        sizeBytes: 1240,
+        hasScripts: true,
+        hasReferences: false,
+        hasExamples: false,
+      },
+      {
+        id: "C:\\Users\\Daniel\\.gemini\\config\\plugins\\web-design-craft\\skills\\animate\\SKILL.md",
+        name: "animate",
+        description: "Build purposeful web animations with springs, timing, and reduced motion.",
+        scope: "plugin",
+        source: "web-design-craft",
+        path: "C:\\Users\\Daniel\\.gemini\\config\\plugins\\web-design-craft\\skills\\animate\\SKILL.md",
+        relativePath: null,
+        sizeBytes: 4820,
+        hasScripts: false,
+        hasReferences: true,
+        hasExamples: false,
+      },
+      {
+        id: "C:\\Users\\Daniel\\.gemini\\antigravity\\builtin\\skills\\agy-customizations\\SKILL.md",
+        name: "agy-customizations",
+        description: "Comprehensive guide for Antigravity skills, rules, plugins, and hooks.",
+        scope: "builtin",
+        source: "builtin",
+        path: "C:\\Users\\Daniel\\.gemini\\antigravity\\builtin\\skills\\agy-customizations\\SKILL.md",
+        relativePath: null,
+        sizeBytes: 3910,
+        hasScripts: false,
+        hasReferences: false,
+        hasExamples: false,
+      },
+    ],
+    rules: [
+      {
+        id: `${ws}\\AGENTS.md`,
+        name: "AGENTS.md",
+        description: "Workspace architecture and verification commands",
+        trigger: "always_on",
+        globs: [],
+        scope: "workspace",
+        source: "workspace",
+        path: `${ws}\\AGENTS.md`,
+        relativePath: "AGENTS.md",
+        sizeBytes: 1850,
+      },
+      {
+        id: "C:\\Users\\Daniel\\.gemini\\GEMINI.md",
+        name: "GEMINI.md",
+        description: null,
+        trigger: "always_on",
+        globs: [],
+        scope: "global",
+        source: "global",
+        path: "C:\\Users\\Daniel\\.gemini\\GEMINI.md",
+        relativePath: null,
+        sizeBytes: 640,
+      },
+    ],
+    hooks: [
+      {
+        id: `${ws}\\.agents\\hooks.json#lint-guard`,
+        name: "lint-guard",
+        enabled: true,
+        scope: "workspace",
+        source: "workspace",
+        path: `${ws}\\.agents\\hooks.json`,
+        relativePath: ".agents/hooks.json",
+        events: [
+          {
+            event: "PostToolUse",
+            matcher: "edit_file|write_file",
+            handlers: [
+              {
+                handlerType: "command",
+                command: "./scripts/lint.ps1",
+                timeoutSecs: 15,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export async function previewReadCustomizationFile(
+  path: string
+): Promise<CustomizationFileContent> {
+  const clean = path.trim();
+  if (!clean) {
+    throw { code: "INVALID_INPUT", message: "Customization file path cannot be empty", details: null };
+  }
+  const name = clean.split(/[\\/]/).pop() ?? "file";
+  const isJson = name.toLowerCase().endsWith(".json");
+  const content = isJson
+    ? JSON.stringify(
+        {
+          "lint-guard": {
+            PostToolUse: [
+              {
+                matcher: "edit_file|write_file",
+                hooks: [{ type: "command", command: "./scripts/lint.ps1", timeout: 15 }],
+              },
+            ],
+          },
+        },
+        null,
+        2
+      )
+    : `---\nname: ${name.replace(/\.md$/i, "")}\n---\n\n# ${name}\n\nPreview content for customization inspection.\n`;
+
+  return {
+    path: clean,
+    name,
+    language: isJson ? "json" : "markdown",
+    sizeBytes: content.length,
+    truncated: false,
+    content,
+  };
 }

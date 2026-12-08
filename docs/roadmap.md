@@ -58,8 +58,8 @@ Plano evolutivo do **Gemini Code** respeitando as restricoes de arquitetura em [
   - [ ] Aba **Output / Comandos**: historico pesquisavel de comandos executados e seus exit codes
 - [x] **Elicitation / Perguntas interativas nativas**:
   - [x] Renderizar perguntas de multipla escolha emitidas pelo `agy acp` como cartoes interativos clicaveis no chat
-- [ ] **Gerenciador visual de Skills, Rules e Hooks**:
-  - [ ] Inspecionar skills, rules e hooks ativos no workspace e no perfil global (`~/.gemini/`) sem precisar abrir o explorador de arquivos
+- [x] **Gerenciador visual de Skills, Rules e Hooks**:
+  - [x] Inspecionar skills, rules e hooks ativos no workspace e no perfil global (`~/.gemini/`) sem precisar abrir o explorador de arquivos
 - [ ] **Editor visual de Permissoes e Sandbox (Global e por Workspace)**:
   - [ ] Configurar `toolPermission` (`request-review`, `proceed-in-sandbox`, `strict`, `always-proceed`), `enableTerminalSandbox`, `allowNonWorkspaceAccess` e listas de allow/ask/deny por projeto diretamente na UI
 

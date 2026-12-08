@@ -430,6 +430,74 @@ export interface BtwResponse {
   durationMs: number;
   usage: TokenUsage | null;
 }
+
+export type CustomizationScope = "workspace" | "global" | "plugin" | "builtin";
+
+export interface SkillInfo {
+  id: string;
+  name: string;
+  description: string;
+  scope: CustomizationScope;
+  source: string; // `"workspace"`, `"global"`, `"builtin"`, or plugin name
+  path: string; // Full path to `SKILL.md`
+  relativePath: string | null; // POSIX path relative to workspace when `scope === "workspace"`
+  sizeBytes: number;
+  hasScripts: boolean;
+  hasReferences: boolean;
+  hasExamples: boolean;
+}
+
+export interface RuleInfo {
+  id: string;
+  name: string;
+  description: string | null;
+  trigger: string | null; // Optional frontmatter trigger (e.g. `"always_on"`, `"model_decision"`, `"glob"`)
+  globs: string[]; // Optional frontmatter glob patterns
+  scope: CustomizationScope;
+  source: string;
+  path: string;
+  relativePath: string | null;
+  sizeBytes: number;
+}
+
+export interface HookHandlerInfo {
+  handlerType: string; // e.g. `"command"`
+  command: string;
+  timeoutSecs: number | null;
+}
+
+export interface HookEventGroup {
+  event: string; // e.g. `"SessionStart"`, `"PreToolUse"`, `"PostToolUse"`, `"PreInvocation"`, `"PostInvocation"`, `"Stop"`
+  matcher: string | null; // Tool regex matcher for `PreToolUse` / `PostToolUse`
+  handlers: HookHandlerInfo[];
+}
+
+export interface HookInfo {
+  id: string; // `<path>#<hookName>`
+  name: string;
+  enabled: boolean; // Defaults to `true` unless `"enabled": false` in `hooks.json`
+  scope: CustomizationScope;
+  source: string;
+  path: string; // Full path to `hooks.json`
+  relativePath: string | null;
+  events: HookEventGroup[];
+}
+
+export interface CustomizationsOverview {
+  workspacePath: string | null;
+  skills: SkillInfo[];
+  rules: RuleInfo[];
+  hooks: HookInfo[];
+}
+
+export interface CustomizationFileContent {
+  path: string;
+  name: string;
+  language: string; // `"markdown"`, `"json"`, `"yaml"`, `"toml"`, or `"text"`
+  sizeBytes: number;
+  truncated: boolean; // True if file exceeds 512 KB
+  content: string;
+}
 ```
 
 ## 4. Error Contract
@@ -527,6 +595,8 @@ export interface ErrorPayload {
 | `inspect_media_attachment` | `{ path: string }` | `InspectedMediaAttachment` | Inspect and validate a local file dragged or picked from any local folder (rejects directories, missing files, >10 MB raster images, >20 MB general files with `INVALID_INPUT`) and return base64 thumbnail preview for raster images |
 | `respond_elicitation` | `{ sessionId: string, requestId: string, action: ElicitationAction, content?: Record<string, unknown> \| null }` | `void` | Reply to an active ACP `elicitation/create` interactive question (`accept` with selected answers map, `decline`, or `cancel`) and transition session status back to `running` |
 | `get_pending_elicitations` | `{ sessionId: string }` | `ElicitationRequest[]` | Return any unanswered `elicitation/create` requests currently waiting on the active session (useful when remounting or switching panes) |
+| `get_customizations_overview` | `{ workspacePath?: string \| null }` | `CustomizationsOverview` | Read-only inventory of active Skills (`SKILL.md` with YAML frontmatter), Rules (`AGENTS.md`, `GEMINI.md`, `rules/*.md`), and Hooks (`hooks.json`) across `workspace`, `global` (`~/.gemini/`), installed `plugin` folders (`~/.gemini/config/plugins/`), and `builtin` (`~/.gemini/antigravity/builtin/skills/`), deduplicated by canonical path |
+| `read_customization_file` | `{ path: string, workspacePath?: string \| null }` | `CustomizationFileContent` | Read full content (up to 512 KB) of a Skill, Rule, or Hook file, enforcing that the resolved path resides inside `workspacePath` or `~/.gemini/` (`INVALID_INPUT` otherwise) |
 
 ## 6. Tauri Events (Core -> UI)
 

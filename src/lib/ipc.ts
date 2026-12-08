@@ -9,6 +9,7 @@ import {
   previewCloseSession,
   previewDeleteSession,
   previewForkSession,
+  previewGetCustomizationsOverview,
   previewGetNotificationPreferences,
   previewGetPaneLayout,
   previewGetPendingElicitations,
@@ -28,6 +29,7 @@ import {
   previewListWorkspaces,
   previewPinSession,
   previewReadCliSettings,
+  previewReadCustomizationFile,
   previewReadTextFile,
   previewReadWorkspaceFile,
   previewRemoveWorkspace,
@@ -467,6 +469,74 @@ export interface ElicitationRequest {
   message: string;
   fields: ElicitationField[];
   rawSchema: unknown;
+}
+
+export type CustomizationScope = "workspace" | "global" | "plugin" | "builtin";
+
+export interface SkillInfo {
+  id: string;
+  name: string;
+  description: string;
+  scope: CustomizationScope;
+  source: string;
+  path: string;
+  relativePath: string | null;
+  sizeBytes: number;
+  hasScripts: boolean;
+  hasReferences: boolean;
+  hasExamples: boolean;
+}
+
+export interface RuleInfo {
+  id: string;
+  name: string;
+  description: string | null;
+  trigger: string | null;
+  globs: string[];
+  scope: CustomizationScope;
+  source: string;
+  path: string;
+  relativePath: string | null;
+  sizeBytes: number;
+}
+
+export interface HookHandlerInfo {
+  handlerType: string;
+  command: string;
+  timeoutSecs: number | null;
+}
+
+export interface HookEventGroup {
+  event: string;
+  matcher: string | null;
+  handlers: HookHandlerInfo[];
+}
+
+export interface HookInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+  scope: CustomizationScope;
+  source: string;
+  path: string;
+  relativePath: string | null;
+  events: HookEventGroup[];
+}
+
+export interface CustomizationsOverview {
+  workspacePath: string | null;
+  skills: SkillInfo[];
+  rules: RuleInfo[];
+  hooks: HookInfo[];
+}
+
+export interface CustomizationFileContent {
+  path: string;
+  name: string;
+  language: string;
+  sizeBytes: number;
+  truncated: boolean;
+  content: string;
 }
 
 export interface TextDeltaEvent {
@@ -1123,6 +1193,26 @@ export async function inspectMediaAttachment(
 ): Promise<InspectedMediaAttachment> {
   if (!isTauriRuntime()) return previewInspectMediaAttachment(path);
   return invoke<InspectedMediaAttachment>("inspect_media_attachment", { path });
+}
+
+export async function getCustomizationsOverview(
+  workspacePath?: string | null
+): Promise<CustomizationsOverview> {
+  if (!isTauriRuntime()) return previewGetCustomizationsOverview(workspacePath);
+  return invoke<CustomizationsOverview>("get_customizations_overview", {
+    workspacePath: workspacePath ?? null,
+  });
+}
+
+export async function readCustomizationFile(
+  path: string,
+  workspacePath?: string | null
+): Promise<CustomizationFileContent> {
+  if (!isTauriRuntime()) return previewReadCustomizationFile(path);
+  return invoke<CustomizationFileContent>("read_customization_file", {
+    path,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 export async function subscribeCoreEvents(
