@@ -12,7 +12,8 @@ use crate::core::{
     CliSettingsDocument, CustomizationFileContent, CustomizationsOverview, EffortLevel,
     ElicitationAction, ElicitationRequest, ExecutionMode, HistoryItem, InspectedMediaAttachment,
     McpServerInfo, MentionCandidate, MentionKind, ModelOption, ModelUsageOverview, MultiPaneLayout,
-    NotificationPreferences, PermissionDecision, PluginInfo, PromptMediaAttachment, PromptMention,
+    NotificationPreferences, PermissionDecision, PermissionSandboxOverview, PermissionSandboxScope,
+    PermissionSandboxSettings, PluginInfo, PromptMediaAttachment, PromptMention,
     SessionContextStatus, SessionFilesChangedEvent, SessionState, SessionSummary, SlashCommandInfo,
     TokenUsage, Workspace, WorkspaceDirEntry, WorkspaceFileContent, WorkspaceFileMatch,
     WorkspaceRuleInfo,
@@ -22,6 +23,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::media;
 use crate::mentions;
 use crate::notifications;
+use crate::permissions_config;
 use crate::storage::AppStore;
 use crate::workspace_files;
 
@@ -750,6 +752,26 @@ pub fn read_customization_file(
     workspace_path: Option<String>,
 ) -> Result<CustomizationFileContent, AppError> {
     customizations::read_customization_file(&path, workspace_path.as_deref())
+}
+
+#[tauri::command]
+pub fn get_permission_sandbox_overview(
+    workspace_path: Option<String>,
+) -> Result<PermissionSandboxOverview, AppError> {
+    permissions_config::get_permission_sandbox_overview(workspace_path.as_deref())
+}
+
+#[tauri::command]
+pub fn update_permission_sandbox_settings(
+    scope: PermissionSandboxScope,
+    workspace_path: Option<String>,
+    settings: PermissionSandboxSettings,
+) -> Result<PermissionSandboxOverview, AppError> {
+    permissions_config::update_permission_sandbox_settings(
+        scope,
+        workspace_path.as_deref(),
+        settings,
+    )
 }
 
 #[cfg(test)]

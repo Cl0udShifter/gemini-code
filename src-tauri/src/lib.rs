@@ -6,6 +6,7 @@ pub mod error;
 pub mod media;
 pub mod mentions;
 pub mod notifications;
+pub mod permissions_config;
 pub mod storage;
 pub mod workspace_files;
 
@@ -184,7 +185,9 @@ pub fn run() {
             commands::ask_btw,
             commands::inspect_media_attachment,
             commands::get_customizations_overview,
-            commands::read_customization_file
+            commands::read_customization_file,
+            commands::get_permission_sandbox_overview,
+            commands::update_permission_sandbox_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while building Gemini Code");

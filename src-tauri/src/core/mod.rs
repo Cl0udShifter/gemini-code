@@ -1321,6 +1321,92 @@ pub struct CustomizationFileContent {
     pub content: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolPermissionMode {
+    #[default]
+    RequestReview,
+    ProceedInSandbox,
+    Strict,
+    AlwaysProceed,
+}
+
+impl ToolPermissionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestReview => "request-review",
+            Self::ProceedInSandbox => "proceed-in-sandbox",
+            Self::Strict => "strict",
+            Self::AlwaysProceed => "always-proceed",
+        }
+    }
+
+    pub fn from_str_opt(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "request-review" => Some(Self::RequestReview),
+            "proceed-in-sandbox" => Some(Self::ProceedInSandbox),
+            "strict" => Some(Self::Strict),
+            "always-proceed" => Some(Self::AlwaysProceed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionSandboxScope {
+    Global,
+    Workspace,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRuleLists {
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionSandboxSettings {
+    pub tool_permission: Option<ToolPermissionMode>,
+    pub enable_terminal_sandbox: Option<bool>,
+    pub allow_non_workspace_access: Option<bool>,
+    #[serde(default)]
+    pub permissions: PermissionRuleLists,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedPermissionSandboxDocument {
+    pub scope: PermissionSandboxScope,
+    pub path: String,
+    pub exists: bool,
+    pub settings: PermissionSandboxSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePermissionSandbox {
+    pub tool_permission: ToolPermissionMode,
+    pub enable_terminal_sandbox: bool,
+    pub allow_non_workspace_access: bool,
+    pub permissions: PermissionRuleLists,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionSandboxOverview {
+    pub workspace_path: Option<String>,
+    pub global: ScopedPermissionSandboxDocument,
+    pub workspace: Option<ScopedPermissionSandboxDocument>,
+    pub effective: EffectivePermissionSandbox,
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     SessionState(SessionState),

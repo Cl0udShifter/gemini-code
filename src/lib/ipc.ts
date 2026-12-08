@@ -13,6 +13,7 @@ import {
   previewGetNotificationPreferences,
   previewGetPaneLayout,
   previewGetPendingElicitations,
+  previewGetPermissionSandboxOverview,
   previewGetPreference,
   previewGetSessionChangedFiles,
   previewGetSessionHistory,
@@ -48,6 +49,7 @@ import {
   previewTogglePlugin,
   previewUpdateCliSettings,
   previewUpdateOptions,
+  previewUpdatePermissionSandboxSettings,
   subscribePreviewEvents,
   type CoreEventHandlers,
 } from "./previewBridge";
@@ -537,6 +539,48 @@ export interface CustomizationFileContent {
   sizeBytes: number;
   truncated: boolean;
   content: string;
+}
+
+export type ToolPermissionMode =
+  | "request-review"
+  | "proceed-in-sandbox"
+  | "strict"
+  | "always-proceed";
+
+export type PermissionSandboxScope = "global" | "workspace";
+
+export interface PermissionRuleLists {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+
+export interface PermissionSandboxSettings {
+  toolPermission: ToolPermissionMode | null;
+  enableTerminalSandbox: boolean | null;
+  allowNonWorkspaceAccess: boolean | null;
+  permissions: PermissionRuleLists;
+}
+
+export interface ScopedPermissionSandboxDocument {
+  scope: PermissionSandboxScope;
+  path: string;
+  exists: boolean;
+  settings: PermissionSandboxSettings;
+}
+
+export interface EffectivePermissionSandbox {
+  toolPermission: ToolPermissionMode;
+  enableTerminalSandbox: boolean;
+  allowNonWorkspaceAccess: boolean;
+  permissions: PermissionRuleLists;
+}
+
+export interface PermissionSandboxOverview {
+  workspacePath: string | null;
+  global: ScopedPermissionSandboxDocument;
+  workspace: ScopedPermissionSandboxDocument | null;
+  effective: EffectivePermissionSandbox;
 }
 
 export interface TextDeltaEvent {
@@ -1212,6 +1256,28 @@ export async function readCustomizationFile(
   return invoke<CustomizationFileContent>("read_customization_file", {
     path,
     workspacePath: workspacePath ?? null,
+  });
+}
+
+export async function getPermissionSandboxOverview(
+  workspacePath?: string | null
+): Promise<PermissionSandboxOverview> {
+  if (!isTauriRuntime()) return previewGetPermissionSandboxOverview(workspacePath);
+  return invoke<PermissionSandboxOverview>("get_permission_sandbox_overview", {
+    workspacePath: workspacePath ?? null,
+  });
+}
+
+export async function updatePermissionSandboxSettings(input: {
+  scope: PermissionSandboxScope;
+  workspacePath?: string | null;
+  settings: PermissionSandboxSettings;
+}): Promise<PermissionSandboxOverview> {
+  if (!isTauriRuntime()) return previewUpdatePermissionSandboxSettings(input);
+  return invoke<PermissionSandboxOverview>("update_permission_sandbox_settings", {
+    scope: input.scope,
+    workspacePath: input.workspacePath ?? null,
+    settings: input.settings,
   });
 }
 

@@ -498,6 +498,48 @@ export interface CustomizationFileContent {
   truncated: boolean; // True if file exceeds 512 KB
   content: string;
 }
+
+export type ToolPermissionMode =
+  | "request-review"
+  | "proceed-in-sandbox"
+  | "strict"
+  | "always-proceed";
+
+export type PermissionSandboxScope = "global" | "workspace";
+
+export interface PermissionRuleLists {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+
+export interface PermissionSandboxSettings {
+  toolPermission: ToolPermissionMode | null; // `null` on workspace inherits from global
+  enableTerminalSandbox: boolean | null; // `null` on workspace inherits from global
+  allowNonWorkspaceAccess: boolean | null; // `null` on workspace inherits from global
+  permissions: PermissionRuleLists; // Deduplicated non-empty rules (e.g. `command(git status)`, `write_file(src/)`)
+}
+
+export interface ScopedPermissionSandboxDocument {
+  scope: PermissionSandboxScope;
+  path: string; // `~/.gemini/antigravity-cli/settings.json` (global) or `<workspace>/.gemini/settings.json` (workspace)
+  exists: boolean;
+  settings: PermissionSandboxSettings;
+}
+
+export interface EffectivePermissionSandbox {
+  toolPermission: ToolPermissionMode; // Resolved `workspace ?? global ?? "request-review"`
+  enableTerminalSandbox: boolean; // Resolved `workspace ?? global ?? false`
+  allowNonWorkspaceAccess: boolean; // Resolved `workspace ?? global ?? false`
+  permissions: PermissionRuleLists; // Merged deduplicated global + workspace lists (`Deny > Ask > Allow` precedence in agy)
+}
+
+export interface PermissionSandboxOverview {
+  workspacePath: string | null;
+  global: ScopedPermissionSandboxDocument;
+  workspace: ScopedPermissionSandboxDocument | null;
+  effective: EffectivePermissionSandbox;
+}
 ```
 
 ## 4. Error Contract
@@ -597,6 +639,8 @@ export interface ErrorPayload {
 | `get_pending_elicitations` | `{ sessionId: string }` | `ElicitationRequest[]` | Return any unanswered `elicitation/create` requests currently waiting on the active session (useful when remounting or switching panes) |
 | `get_customizations_overview` | `{ workspacePath?: string \| null }` | `CustomizationsOverview` | Read-only inventory of active Skills (`SKILL.md` with YAML frontmatter), Rules (`AGENTS.md`, `GEMINI.md`, `rules/*.md`), and Hooks (`hooks.json`) across `workspace`, `global` (`~/.gemini/`), installed `plugin` folders (`~/.gemini/config/plugins/`), and `builtin` (`~/.gemini/antigravity/builtin/skills/`), deduplicated by canonical path |
 | `read_customization_file` | `{ path: string, workspacePath?: string \| null }` | `CustomizationFileContent` | Read full content (up to 512 KB) of a Skill, Rule, or Hook file, enforcing that the resolved path resides inside `workspacePath` or `~/.gemini/` (`INVALID_INPUT` otherwise) |
+| `get_permission_sandbox_overview` | `{ workspacePath?: string \| null }` | `PermissionSandboxOverview` | Read global (`~/.gemini/antigravity-cli/settings.json`) and optional workspace (`<workspace>/.gemini/settings.json`) permission/sandbox settings plus the computed `effective` merged configuration |
+| `update_permission_sandbox_settings` | `{ scope: PermissionSandboxScope, workspacePath?: string \| null, settings: PermissionSandboxSettings }` | `PermissionSandboxOverview` | Validate, trim/deduplicate `allow`/`ask`/`deny` rules, atomically update `toolPermission`, `enableTerminalSandbox`, `allowNonWorkspaceAccess`, and `permissions` in the target scope's `settings.json` (removing keys set to `null` to inherit and preserving all unknown JSON keys), and return the updated overview |
 
 ## 6. Tauri Events (Core -> UI)
 

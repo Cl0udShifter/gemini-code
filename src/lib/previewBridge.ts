@@ -20,6 +20,9 @@ import type {
   NotificationPreferences,
   PermissionDecision,
   PermissionRequest,
+  PermissionSandboxOverview,
+  PermissionSandboxScope,
+  PermissionSandboxSettings,
   PluginInfo,
   PromptMediaAttachment,
   PromptMention,
@@ -1369,4 +1372,98 @@ export async function previewReadCustomizationFile(
     truncated: false,
     content,
   };
+}
+
+let previewGlobalPermSettings: PermissionSandboxSettings = {
+  toolPermission: "proceed-in-sandbox",
+  enableTerminalSandbox: true,
+  allowNonWorkspaceAccess: false,
+  permissions: {
+    allow: ["command(git status)", "command(bun run test)"],
+    ask: ["command(*)"],
+    deny: ["command(rm -rf)"],
+  },
+};
+
+const previewWorkspacePermSettings = new Map<string, PermissionSandboxSettings>();
+
+function mergePreviewLists(a: string[], b: string[]): string[] {
+  return Array.from(new Set([...a, ...b]));
+}
+
+export async function previewGetPermissionSandboxOverview(
+  workspacePath?: string | null
+): Promise<PermissionSandboxOverview> {
+  const ws = workspacePath?.trim() || null;
+  const wsSettings = ws ? previewWorkspacePermSettings.get(ws) ?? null : null;
+  const emptyWs: PermissionSandboxSettings = {
+    toolPermission: null,
+    enableTerminalSandbox: null,
+    allowNonWorkspaceAccess: null,
+    permissions: { allow: [], ask: [], deny: [] },
+  };
+  const activeWs = wsSettings ?? emptyWs;
+
+  return {
+    workspacePath: ws,
+    global: {
+      scope: "global",
+      path: "C:\\Users\\Daniel\\.gemini\\antigravity-cli\\settings.json",
+      exists: true,
+      settings: structuredClone(previewGlobalPermSettings),
+    },
+    workspace: ws
+      ? {
+          scope: "workspace",
+          path: `${ws}\\.gemini\\settings.json`,
+          exists: wsSettings !== null,
+          settings: structuredClone(activeWs),
+        }
+      : null,
+    effective: {
+      toolPermission:
+        activeWs.toolPermission ?? previewGlobalPermSettings.toolPermission ?? "request-review",
+      enableTerminalSandbox:
+        activeWs.enableTerminalSandbox ?? previewGlobalPermSettings.enableTerminalSandbox ?? false,
+      allowNonWorkspaceAccess:
+        activeWs.allowNonWorkspaceAccess ??
+        previewGlobalPermSettings.allowNonWorkspaceAccess ??
+        false,
+      permissions: {
+        allow: mergePreviewLists(
+          previewGlobalPermSettings.permissions.allow,
+          activeWs.permissions.allow
+        ),
+        ask: mergePreviewLists(
+          previewGlobalPermSettings.permissions.ask,
+          activeWs.permissions.ask
+        ),
+        deny: mergePreviewLists(
+          previewGlobalPermSettings.permissions.deny,
+          activeWs.permissions.deny
+        ),
+      },
+    },
+  };
+}
+
+export async function previewUpdatePermissionSandboxSettings(input: {
+  scope: PermissionSandboxScope;
+  workspacePath?: string | null;
+  settings: PermissionSandboxSettings;
+}): Promise<PermissionSandboxOverview> {
+  if (input.scope === "global") {
+    previewGlobalPermSettings = structuredClone(input.settings);
+  } else {
+    const ws = input.workspacePath?.trim();
+    if (!ws) {
+      throw {
+        code: "INVALID_INPUT",
+        message: "workspacePath is required when updating workspace permissions",
+        details: null,
+      };
+    }
+    previewWorkspacePermSettings.set(ws, structuredClone(input.settings));
+  }
+  return previewGetPermissionSandboxOverview(input.workspacePath);
 }
