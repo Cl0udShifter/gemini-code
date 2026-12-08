@@ -641,6 +641,7 @@ export function Sidebar({
               ["mcp", "MCP Servers", "mcp"],
               ["plugins", "Plugins", "plg"],
               ["agents", "Custom Agents", "agt"],
+              ["customizations", "Skills, Rules & Hooks", "cst"],
             ] as const
           ).map(([viewKey, label, tag]) => {
             const active = activeView === viewKey;

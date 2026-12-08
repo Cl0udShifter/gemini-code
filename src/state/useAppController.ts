@@ -94,7 +94,14 @@ import {
   type TranscriptEntry,
 } from "./transcript";
 
-export type MainView = "session" | "settings" | "mcp" | "plugins" | "agents" | "usage";
+export type MainView =
+  | "session"
+  | "settings"
+  | "mcp"
+  | "plugins"
+  | "agents"
+  | "customizations"
+  | "usage";
 
 export interface StderrEntry extends StderrLineEvent {
   id: string;

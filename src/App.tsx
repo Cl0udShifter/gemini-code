@@ -15,6 +15,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { McpServersView } from "./components/McpServersView";
 import { PluginsView } from "./components/PluginsView";
 import { AgentsView } from "./components/AgentsView";
+import { CustomizationsView } from "./components/CustomizationsView";
 import { findLowestQuotaBucket, ModelUsageView } from "./components/ModelUsageView";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -443,6 +444,15 @@ export function App() {
             <AgentsView
               onClose={() => ctrl.setActiveView("session")}
               onInsertAgent={ctrl.handleInsertIntoComposer}
+            />
+          ) : ctrl.activeView === "customizations" ? (
+            <CustomizationsView
+              workspacePath={ctrl.activeWorkspace?.path ?? null}
+              onClose={() => ctrl.setActiveView("session")}
+              onOpenWorkspaceFile={(relPath) => {
+                ctrl.setActiveView("session");
+                ctrl.handleOpenFileInPane(relPath);
+              }}
             />
           ) : (
             <>

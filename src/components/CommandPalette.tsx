@@ -246,6 +246,13 @@ export function CommandPalette({
         run: () => onSelectView("agents"),
       },
       {
+        id: "view-customizations",
+        group: "Extensoes",
+        label: "Abrir Skills, Rules & Hooks",
+        detail: "workspace + ~/.gemini/ (somente leitura)",
+        run: () => onSelectView("customizations"),
+      },
+      {
         id: "action-toggle-notifications",
         group: "Acoes",
         label: notificationsEnabled
